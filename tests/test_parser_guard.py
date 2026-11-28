@@ -77,3 +77,92 @@ def test_bilingual_pdf_keeps_only_english_and_handles_stacked_options(tmp_path):
     assert all(len(o.media_paths) == 1 for o in q1.options)
     # Verify English stem was saved, not overwritten by Hindi
     assert (media / q1.media_paths[0]).read_bytes() == en_stem
+
+
+def test_answer_key_2025_header_variants_and_interleaved_columns(tmp_path):
+    """Verifies '(Session 2)', 'As on 18.04.2025', 'Shift : 1', 'Domestic', and row-interleaved 3-col streams."""
+    from kaltblut.ingestion.answer_key_parser import parse_answer_key
+    from kaltblut.services.answer_rules import build_rule
+
+    pdf = tmp_path / "key_2025.pdf"
+    doc = pymupdf.open()
+
+    # Page 1: Cover / Public Notice (should be skipped cleanly)
+    doc.new_page().insert_text((72, 72), "NATIONAL TESTING AGENCY\nPUBLIC NOTICE\nFinal Answer Keys for JEE (Main) - 2025 (Session 2)")
+
+    # Page 2: 3-column key with '(Session 2)', 'As on 18.04.2025', 'Shift : 1', no 'For Centers in India'
+    p = doc.new_page()
+    p.insert_text((60, 30), "Joint Entrance Examination (JEE) Main – 2025 (Session 2)")
+    p.insert_text((180, 46), "FINAL ANSWER KEY (As on 18.04.2025)")
+    p.insert_text((100, 64), "Exam Date : 03-04-2025")
+    p.insert_text((320, 64), "Shift : Shift 1")
+    # 3 subject headers at same y=90
+    p.insert_text((30, 90), "( MATHEMATICS )")
+    p.insert_text((220, 90), "( PHYSICS )")
+    p.insert_text((410, 90), "( CHEMISTRY )")
+    # Insert row-by-row across columns (interleaved stream order!)
+    p.insert_text((20, 115), "347577526")
+    p.insert_text((85, 115), "3475771788")
+    p.insert_text((210, 115), "347577551")
+    p.insert_text((275, 115), "3475771871 & 3475771872")
+    p.insert_text((400, 115), "347577576")
+    p.insert_text((465, 115), "Drop")
+
+    # Page 3: Same date & shift, disjoint QIDs, no explicit center label -> auto-disambiguated as Outside India
+    p3 = doc.new_page()
+    p3.insert_text((100, 50), "Exam Date : 03.04.2025   Shift : First")
+    p3.insert_text((30, 90), "( MATHEMATICS )")
+    p3.insert_text((20, 115), "999999001   999999101")
+    doc.save(str(pdf))
+
+    shifts = parse_answer_key(pdf)
+    assert len(shifts) == 2
+    s_in, s_out = shifts
+    assert (s_in.scope.exam_year, s_in.scope.session, s_in.scope.exam_date, s_in.scope.shift, s_in.scope.center_type) == (
+        2025, "2", "2025-04-03", "First", "India"
+    )
+    by_qid = {e.question_id: e for e in s_in.entries}
+    assert by_qid["347577526"].subject == "Mathematics" and by_qid["347577526"].raw_answer == "3475771788"
+    assert by_qid["347577551"].subject == "Physics"
+    assert by_qid["347577576"].subject == "Chemistry"
+    assert build_rule(by_qid["347577551"].raw_answer, "MCQ", ["3475771871", "3475771872", "3475771873"])["rule_type"] == "multi_option"
+    assert build_rule(by_qid["347577576"].raw_answer, "MCQ", ["1", "2"])["rule_type"] == "dropped"
+    assert s_out.scope.center_type == "Outside India"
+
+
+def test_answer_key_row_table_layout(tmp_path):
+    """Verifies row-wise NTA Answer Key tables (both single-span rows, multi-cell rows, and 2-up side-by-side rows)."""
+    from kaltblut.ingestion.answer_key_parser import AnswerKeyParseError, parse_answer_key
+
+    pdf = tmp_path / "row_key.pdf"
+    doc = pymupdf.open()
+    p = doc.new_page()
+    p.insert_text((50, 40), "JEE (Main) - 2025 Session 2 Final Answer Key")
+    p.insert_text((40, 70), "Sno  Subject  Exam Date  Shift  Question ID  Correct Option ID")
+    # Single-span row
+    p.insert_text((40, 95), "1  Mathematics  03.04.2025  1  347577526  3475771788")
+    # Separate cell spans on one row (must NOT confuse 'Physics' cell with a stacked-column heading)
+    p.insert_text((40, 115), "2")
+    p.insert_text((65, 115), "Physics")
+    p.insert_text((130, 115), "03.04.2025")
+    p.insert_text((210, 115), "1")
+    p.insert_text((240, 115), "347577551")
+    p.insert_text((320, 115), "3475771872")
+    # Second shift row + 2-up side-by-side row
+    p.insert_text((40, 140), "1  Chemistry  03.04.2025  2  347577900  42   2  Mathematics  03.04.2025  2  347577901  7")
+    doc.save(str(pdf))
+
+    shifts = parse_answer_key(pdf)
+    assert len(shifts) == 2
+    assert shifts[0].scope.exam_date == "2025-04-03" and shifts[0].scope.shift == "First"
+    assert len(shifts[0].entries) == 2
+    assert shifts[1].scope.shift == "Second"
+    assert [(e.question_id, e.raw_answer) for e in shifts[1].entries] == [("347577900", "42"), ("347577901", "7")]
+
+    # Guard: uploading a Question Paper PDF in place of an Answer Key gives a clear error
+    qp_pdf = tmp_path / "wrong_slot.pdf"
+    doc2 = pymupdf.open()
+    doc2.new_page().insert_text((40, 40), "Question Paper Name : B Tech\nOption Shuffling : Yes")
+    doc2.save(str(qp_pdf))
+    with pytest.raises(AnswerKeyParseError, match="looks like a Question Paper PDF"):
+        parse_answer_key(qp_pdf)

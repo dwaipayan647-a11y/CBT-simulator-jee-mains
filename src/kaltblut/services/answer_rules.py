@@ -30,10 +30,10 @@ def build_rule(raw: str, question_type: str, option_ids: list[str]) -> dict:
     raw_n = re.sub(r"\s+", " ", raw).strip()
     base = {"raw_key_value": raw_n}
     low = raw_n.lower()
-    if low == "dropped":
+    if low in ("dropped", "drop"):
         return {"rule_type": "dropped", "award_policy": "all_candidates", **base}
     if question_type == "MCQ":
-        toks = [t for t in re.split(r"[,\s]+", raw_n) if t]
+        toks = [t.strip() for t in re.split(r"(?:,|\bor\b|&|/|\s)+", raw_n, flags=re.I) if t.strip()]
         if not toks or not all(t.isdigit() for t in toks):
             raise AnswerRuleError(f"MCQ key {raw_n!r} is not a list of option ids")
         missing = [t for t in toks if t not in option_ids]

@@ -43,13 +43,19 @@ def select_key_shift(paper: ParsedPaper, shifts: list[KeyShift]) -> KeyShift:
     """
     cands = [s for s in shifts if s.scope.exam_date == paper.exam_date and s.scope.shift == paper.shift]
     if not cands:
-        raise LinkError(f"no key shift for date={paper.exam_date} shift={paper.shift}")
+        avail = ", ".join(sorted({f"{s.scope.exam_date} ({s.scope.shift})" for s in shifts}))
+        raise LinkError(
+            f"no key shift for date={paper.exam_date} shift={paper.shift} (available in key: {avail or 'none'})"
+        )
     paper_ids = {q.question_id for q in paper.questions}
     exact = [s for s in cands if {e.question_id for e in s.entries} == paper_ids]
-    if len(exact) != 1:
-        overlap = {f"{s.scope.center_type}": len(paper_ids & {e.question_id for e in s.entries}) for s in cands}
-        raise LinkError(f"expected exactly one key scope with identical question ids; overlaps={overlap}")
-    return exact[0]
+    if len(exact) == 1:
+        return exact[0]
+    superset = [s for s in cands if paper_ids and paper_ids.issubset({e.question_id for e in s.entries})]
+    if len(superset) == 1:
+        return superset[0]
+    overlap = {f"{s.scope.center_type}": len(paper_ids & {e.question_id for e in s.entries}) for s in cands}
+    raise LinkError(f"expected exactly one key scope with identical question ids; overlaps={overlap}")
 
 
 def link(paper: ParsedPaper, shifts: list[KeyShift]) -> LinkedPaper:
