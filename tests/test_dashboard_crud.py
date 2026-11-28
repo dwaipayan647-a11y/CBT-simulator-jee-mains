@@ -112,25 +112,32 @@ def test_ingest_real_pdfs_via_api_and_reuse_stored_key(tmp_path):
     assert data["paper"]["exam_date"] == "2026-04-02"
     pid = data["paper"]["id"]
 
-    # Stored key is now discoverable
+    # Stored key is now discoverable, and no raw paper PDF was left behind in raw/
     keys = client.get("/api/answer-keys").get_json()["keys"]
     assert len(keys) == 1 and keys[0]["shift_count"] == 18
+    assert [p.name for p in raw.glob("*.pdf")] == [KEY_PDF.name]
 
-    # 3. Duplicate upload using stored key -> 409 conflict
-    with PAPER_PDF.open("rb") as pf:
+    # 3. Duplicate upload with same key PDF -> 409 conflict AND key is deduplicated (still 1 PDF in raw/)
+    with PAPER_PDF.open("rb") as pf, KEY_PDF.open("rb") as kf:
         dup = client.post(
             "/api/papers/ingest",
-            data={"paper_pdf": (pf, "dup_paper.pdf"), "existing_key": keys[0]["filename"]},
+            data={"paper_pdf": (pf, "dup_paper.pdf"), "key_pdf": (kf, "copy_key.pdf")},
             content_type="multipart/form-data",
         )
     assert dup.status_code == 409
+    assert [p.name for p in raw.glob("*.pdf")] == [KEY_PDF.name]
 
-    # 4. Delete paper, then re-ingest reusing the stored key -> 201!
-    assert client.delete(f"/api/papers/{pid}").status_code == 200
-    with PAPER_PDF.open("rb") as pf:
+    # 4. Delete the only paper -> orphaned answer key PDF is also removed from raw/
+    del_res = client.delete(f"/api/papers/{pid}")
+    assert del_res.status_code == 200
+    assert del_res.get_json()["removed_raw_files"] == 1
+    assert list(raw.glob("*.pdf")) == []
+
+    # 5. Re-ingest cleanly -> 201!
+    with PAPER_PDF.open("rb") as pf, KEY_PDF.open("rb") as kf:
         re = client.post(
             "/api/papers/ingest",
-            data={"paper_pdf": (pf, "reupload.pdf"), "existing_key": keys[0]["filename"]},
+            data={"paper_pdf": (pf, "reupload.pdf"), "key_pdf": (kf, KEY_PDF.name)},
             content_type="multipart/form-data",
         )
     assert re.status_code == 201

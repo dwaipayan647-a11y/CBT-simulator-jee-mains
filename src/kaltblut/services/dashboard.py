@@ -72,6 +72,24 @@ def cleanup_media_files(media_root: str | Path, rel_paths: list[str]) -> int:
     return removed
 
 
+def cleanup_unreferenced_raw_files(conn, raw_root: str | Path) -> int:
+    """Remove PDFs in raw_root that are no longer referenced by any paper in SQLite."""
+    root = Path(raw_root).resolve()
+    if not root.exists():
+        return 0
+    referenced: set[Path] = set()
+    for src, key in conn.execute("SELECT source_pdf, key_pdf FROM papers"):
+        for raw in (src, key):
+            if raw:
+                referenced.add(Path(raw).resolve())
+    removed = 0
+    for pdf in root.glob("*.pdf"):
+        if pdf.resolve() not in referenced:
+            pdf.unlink(missing_ok=True)
+            removed += 1
+    return removed
+
+
 def build_dashboard(conn, raw_root: str | Path) -> dict:
     papers = repo.list_papers(conn)
     attempts = repo.list_attempts_with_stats(conn)

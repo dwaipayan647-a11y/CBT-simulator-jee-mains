@@ -1,7 +1,9 @@
 """JSON API routes."""
 from __future__ import annotations
 
+import hashlib
 from pathlib import Path
+import tempfile
 import time
 
 from flask import Blueprint, current_app, jsonify, request
@@ -13,7 +15,12 @@ from ..ingestion.answer_key_parser import AnswerKeyParseError, parse_answer_key
 from ..ingestion.question_paper_parser import QuestionPaperParseError, parse_question_paper
 from ..services import attempts as svc
 from ..services.analytics import build_analytics
-from ..services.dashboard import build_dashboard, cleanup_media_files, discover_answer_keys
+from ..services.dashboard import (
+    build_dashboard,
+    cleanup_media_files,
+    cleanup_unreferenced_raw_files,
+    discover_answer_keys,
+)
 from ..services.linker import LinkError, link
 
 api_bp = Blueprint("api", __name__, url_prefix="/api")
@@ -54,17 +61,33 @@ def answer_keys():
     return jsonify(keys=discover_answer_keys(_db(), current_app.config["RAW_ROOT"]))
 
 
-def _save_upload(file_storage, dest_dir: Path, prefix: str) -> Path:
+def _sha256(path: Path) -> str:
+    h = hashlib.sha256()
+    with path.open("rb") as f:
+        for chunk in iter(lambda: f.read(65536), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def _save_dedup_key(file_storage, dest_dir: Path) -> tuple[Path, bool]:
+    """Save an uploaded answer key PDF, reusing an identical file if already stored."""
     name = secure_filename(file_storage.filename or "")
     if not name.lower().endswith(".pdf"):
         raise svc.AttemptError("Only .pdf files are supported", 400, "invalid_file")
     dest_dir.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(dir=dest_dir, suffix=".pdf", delete=False) as tmp:
+        tmp_path = Path(tmp.name)
+    file_storage.save(str(tmp_path))
+    digest = _sha256(tmp_path)
+    for existing in dest_dir.glob("*.pdf"):
+        if existing != tmp_path and _sha256(existing) == digest:
+            tmp_path.unlink(missing_ok=True)
+            return existing, False
     target = dest_dir / name
     if target.exists():
-        stem = target.stem
-        target = dest_dir / f"{stem}_{int(time.time())}.pdf"
-    file_storage.save(str(target))
-    return target
+        target = dest_dir / f"{target.stem}_{int(time.time())}.pdf"
+    tmp_path.replace(target)
+    return target, True
 
 
 @api_bp.post("/papers/ingest")
@@ -72,20 +95,25 @@ def ingest_paper():
     paper_file = request.files.get("paper_pdf")
     if not paper_file or not paper_file.filename:
         raise svc.AttemptError("Question Paper PDF file (paper_pdf) is required", 400, "missing_paper_pdf")
+    paper_name_clean = secure_filename(paper_file.filename)
+    if not paper_name_clean.lower().endswith(".pdf"):
+        raise svc.AttemptError("Only .pdf files are supported", 400, "invalid_file")
 
     raw_root = Path(current_app.config["RAW_ROOT"]).resolve()
     media_root = Path(current_app.config["MEDIA_ROOT"]).resolve()
+    raw_root.mkdir(parents=True, exist_ok=True)
 
     key_file = request.files.get("key_pdf")
     existing_key_name = (request.form.get("existing_key") or "").strip()
 
-    saved_paper_path: Path | None = None
+    tmp_paper_path: Path | None = None
     saved_key_path: Path | None = None
+    key_is_new = False
     extracted_paths: list[str] = []
 
     try:
         if key_file and key_file.filename:
-            saved_key_path = _save_upload(key_file, raw_root, "key")
+            saved_key_path, key_is_new = _save_dedup_key(key_file, raw_root)
             key_path = saved_key_path
         elif existing_key_name:
             candidate = (raw_root / Path(existing_key_name).name).resolve()
@@ -103,10 +131,15 @@ def ingest_paper():
                 "missing_key_pdf",
             )
 
-        saved_paper_path = _save_upload(paper_file, raw_root, "paper")
+        # Parse question paper from a temp file; delete it afterwards so raw paper PDFs are never orphaned
+        with tempfile.NamedTemporaryFile(dir=raw_root, suffix=".pdf", delete=False) as tmp:
+            tmp_paper_path = Path(tmp.name)
+        paper_file.save(str(tmp_paper_path))
+
         shifts = parse_answer_key(key_path)
         unique_slug = f"paper_{int(time.time() * 1000)}"
-        parsed = parse_question_paper(saved_paper_path, media_root, slug=unique_slug)
+        parsed = parse_question_paper(tmp_paper_path, media_root, slug=unique_slug)
+        parsed.source_pdf = paper_name_clean
         for q in parsed.questions:
             extracted_paths.extend(q.media_paths)
             for o in q.options:
@@ -123,16 +156,17 @@ def ingest_paper():
         ), 201
     except PaperAlreadyIngested as exc:
         cleanup_media_files(media_root, extracted_paths)
-        if saved_paper_path and saved_paper_path.exists():
-            saved_paper_path.unlink(missing_ok=True)
+        if key_is_new and saved_key_path and saved_key_path.exists():
+            saved_key_path.unlink(missing_ok=True)
         raise svc.AttemptError(str(exc), 409, "paper_already_exists") from exc
     except (AnswerKeyParseError, QuestionPaperParseError, LinkError, ValueError, RuntimeError) as exc:
         cleanup_media_files(media_root, extracted_paths)
-        if saved_paper_path and saved_paper_path.exists():
-            saved_paper_path.unlink(missing_ok=True)
-        if saved_key_path and saved_key_path.exists():
+        if key_is_new and saved_key_path and saved_key_path.exists():
             saved_key_path.unlink(missing_ok=True)
         raise svc.AttemptError(str(exc), 400, "ingestion_failed") from exc
+    finally:
+        if tmp_paper_path and tmp_paper_path.exists():
+            tmp_paper_path.unlink(missing_ok=True)
 
 
 @api_bp.delete("/papers/<int:paper_id>")
@@ -149,7 +183,14 @@ def remove_paper(paper_id: int):
             message=f"Paper has {attempts_count} attempt(s). Confirm cascade deletion to delete both paper and analytics.",
         ), 409
     removed_files = cleanup_media_files(current_app.config["MEDIA_ROOT"], removable_media)
-    return jsonify(deleted=True, paper_id=paper_id, deleted_attempts=attempts_count, removed_media_files=removed_files)
+    removed_raw = cleanup_unreferenced_raw_files(db, current_app.config["RAW_ROOT"])
+    return jsonify(
+        deleted=True,
+        paper_id=paper_id,
+        deleted_attempts=attempts_count,
+        removed_media_files=removed_files,
+        removed_raw_files=removed_raw,
+    )
 
 
 @api_bp.delete("/attempts/<int:attempt_id>")
