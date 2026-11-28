@@ -1,0 +1,24 @@
+# Local data, PDFs, extracted images, and SQLite DB
+data/
+*.db
+*.sqlite
+*.sqlite3
+*.sqlite3-wal
+*.sqlite3-shm
+
+# Python / uv / pytest
+.venv/
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+dist/
+build/
+*.egg-info/
+
+# Editor / OS
+.vscode/
+.DS_Store
+Thumbs.db

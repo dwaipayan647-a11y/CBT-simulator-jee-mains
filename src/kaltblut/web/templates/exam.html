@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{ paper.paper_name }} — NTA CBT</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/cbt.css') }}">
+</head>
+<body class="cbt-body" data-attempt-id="{{ attempt.id }}">
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-badge">NTA CBT</span>
+      <div>
+        <div class="brand-title">{{ paper.paper_name }}</div>
+        <div class="brand-sub">Attempt #{{ attempt.id }} &middot; {{ paper.exam_date }} ({{ paper.shift }} Shift)</div>
+      </div>
+    </div>
+    <div class="cbt-timer-group">
+      <span class="sync-indicator" id="syncStatus">Saved</span>
+      <button class="btn btn-outline" id="btnQuestionPaper" type="button">Question Paper</button>
+      <span class="timer-label">Remaining Time:</span>
+      <span class="timer-pill" id="timerDisplay">--:--:--</span>
+    </div>
+  </header>
+
+  <div class="section-bar">
+    <div class="section-tabs" id="sectionTabs"></div>
+    <div style="font-size:12px;color:var(--muted);" id="sectionSummaryText"></div>
+  </div>
+
+  <div class="cbt-main">
+    <!-- Left: Question Panel -->
+    <section class="question-pane">
+      <div class="question-header">
+        <div class="q-meta">
+          <span class="q-num-title" id="qTitle">Question 1</span>
+          <span class="q-marks-badge" id="qTypeBadge">MCQ</span>
+          <span class="q-marks-badge" id="qMarksBadge">+4 / -1</span>
+          <span style="font-size:12px;color:var(--muted);" id="qIdBadge"></span>
+        </div>
+        <div style="display:flex;gap:6px;">
+          <button class="scroll-btn" id="btnScrollDown" title="Scroll to bottom" type="button">&darr;</button>
+          <button class="scroll-btn" id="btnScrollUp" title="Scroll to top" type="button">&uarr;</button>
+        </div>
+      </div>
+
+      <div class="question-scroll" id="questionScroll">
+        <div id="questionBody">Loading question...</div>
+      </div>
+
+      <div class="action-bar">
+        <button class="btn btn-green" id="btnSaveNext" type="button">Save &amp; Next</button>
+        <button class="btn btn-amber" id="btnSaveMark" type="button">Save &amp; Mark For Review</button>
+        <button class="btn btn-outline" id="btnClear" type="button">Clear Response</button>
+        <button class="btn btn-blue" id="btnMarkNext" type="button">Mark For Review &amp; Next</button>
+      </div>
+
+      <div class="nav-footer">
+        <div style="display:flex;gap:8px;">
+          <button class="btn btn-outline" id="btnBack" type="button">&laquo; Back</button>
+          <button class="btn btn-outline" id="btnNext" type="button">Next &raquo;</button>
+        </div>
+        <button class="btn btn-green" id="btnOpenSubmit" type="button">Submit</button>
+      </div>
+    </section>
+
+    <!-- Right: Collapsible Question Palette -->
+    <aside class="palette-wrap" id="paletteWrap">
+      <button class="palette-toggle" id="paletteToggle" title="Collapse/Expand Question Palette" type="button">&gt;</button>
+      <div class="palette-panel">
+        <div class="legend-grid">
+          <div class="legend-item"><span class="nta-badge st-not_visited" id="cntNotVisited">0</span> Not Visited</div>
+          <div class="legend-item"><span class="nta-badge st-not_answered" id="cntNotAnswered">0</span> Not Answered</div>
+          <div class="legend-item"><span class="nta-badge st-answered" id="cntAnswered">0</span> Answered</div>
+          <div class="legend-item"><span class="nta-badge st-marked_for_review" id="cntMarked">0</span> Marked for Review</div>
+          <div class="legend-item full"><span class="nta-badge st-answered_and_marked" id="cntAnsMarked">0</span> Answered &amp; Marked for Review (will be considered for evaluation)</div>
+        </div>
+        <div class="palette-header">
+          <span id="paletteSectionTitle">Mathematics</span>
+          <label style="font-size:11px;font-weight:500;cursor:pointer;">
+            <input type="checkbox" id="toggleAllPalette"> All 75
+          </label>
+        </div>
+        <div class="palette-grid" id="paletteGrid"></div>
+      </div>
+    </aside>
+  </div>
+
+  <!-- Full Question Paper Modal (NTA top-right "Question Paper") -->
+  <div class="modal-backdrop" id="paperModal">
+    <div class="modal-box wide">
+      <div class="modal-head">
+        <span>Full Question Paper — {{ paper.paper_name }}</span>
+        <button class="btn btn-outline" id="closePaperModal" style="padding:2px 8px;" type="button">&times;</button>
+      </div>
+      <div class="modal-body" id="paperModalBody"></div>
+      <div class="modal-foot">
+        <button class="btn btn-outline" id="closePaperModalFoot" type="button">Close</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Submit Confirmation Modal -->
+  <div class="modal-backdrop" id="submitModal">
+    <div class="modal-box">
+      <div class="modal-head">
+        <span>Exam Summary — Confirm Submission</span>
+        <button class="btn btn-outline" id="closeSubmitModal" style="padding:2px 8px;" type="button">&times;</button>
+      </div>
+      <div class="modal-body" id="submitSummaryBody"></div>
+      <div class="modal-foot">
+        <button class="btn btn-outline" id="cancelSubmit" type="button">No, Return to Test</button>
+        <button class="btn btn-green" id="confirmSubmit" type="button">Yes, Submit Test</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="{{ url_for('static', filename='js/cbt.js') }}"></script>
+</body>
+</html>

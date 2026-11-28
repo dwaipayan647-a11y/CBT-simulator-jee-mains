@@ -1,0 +1,220 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>JEE Main CBT — Dashboard</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/cbt.css') }}">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-badge">NTA CBT</span>
+      <div>
+        <div class="brand-title">JEE (Main) Practice &amp; Telemetry Dashboard</div>
+        <div class="brand-sub">Question Bank Manager &middot; Strict NTA CBT Simulator &middot; Analytics</div>
+      </div>
+    </div>
+    <div class="dash-header-actions">
+      <button class="btn btn-green" id="btnOpenIngest" type="button">+ Add Question Paper</button>
+    </div>
+  </header>
+
+  <main class="container">
+    <!-- Global KPIs -->
+    <section class="kpi-grid" id="dashKpis">
+      <div class="kpi-card">
+        <div class="kpi-label">Papers in Bank</div>
+        <div class="kpi-val">{{ papers|length }}</div>
+        <div class="kpi-sub">Loading stats...</div>
+      </div>
+    </section>
+
+    <!-- Subject Mastery Strip -->
+    <section class="subject-strip" id="subjectStrip"></section>
+
+    <!-- Workspace Tabs -->
+    <div class="dash-tabs">
+      <div class="dash-tab-group">
+        <button class="dash-tab active" data-tab="papers" type="button">
+          Paper Library <span class="count-badge" id="tabPaperCount">{{ papers|length }}</span>
+        </button>
+        <button class="dash-tab" data-tab="analytics" type="button">
+          Analytics &amp; Attempts <span class="count-badge" id="tabAttemptCount">{{ attempts|length }}</span>
+        </button>
+      </div>
+    </div>
+
+    <!-- TAB 1: Paper Library -->
+    <section id="panelPapers">
+      <div class="toolbar">
+        <div class="toolbar-left">
+          <input type="search" class="input-search" id="paperSearch" placeholder="Search papers, dates, shifts...">
+          <label style="font-size:12px;color:var(--muted);">Group by:
+            <select class="select-ctrl" id="paperGroupBy">
+              <option value="year_session">Year &amp; Session</option>
+              <option value="exam_date">Exam Date</option>
+              <option value="scope_shift">Scope &amp; Shift</option>
+              <option value="attempt_status">Attempt Status</option>
+              <option value="none">Flat List</option>
+            </select>
+          </label>
+          <label style="font-size:12px;color:var(--muted);">Filter:
+            <select class="select-ctrl" id="paperFilter">
+              <option value="all">All Papers</option>
+              <option value="attempted">Attempted Only</option>
+              <option value="unattempted">Not Yet Attempted</option>
+              <option value="in_progress">Has In-Progress</option>
+            </select>
+          </label>
+        </div>
+        <div class="toolbar-right">
+          <button class="btn btn-outline btn-sm" id="btnAddPaperInline" type="button">+ Add Paper</button>
+        </div>
+      </div>
+
+      <div id="paperGroupsContainer">
+        <!-- Server-rendered initial fallback so page is useful immediately -->
+        {% if papers %}
+        <div class="card">
+          <table class="data-table">
+            <tbody>
+              {% for p in papers %}
+              <tr>
+                <td><strong>{{ p.paper_name }}</strong></td>
+                <td>{{ p.exam_date }} &middot; {{ p.shift }} Shift</td>
+                <td><button class="btn btn-green btn-sm">Start Test</button></td>
+              </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+        {% endif %}
+      </div>
+    </section>
+
+    <!-- TAB 2: Analytics & Attempts -->
+    <section id="panelAnalytics" style="display:none;">
+      <div class="toolbar">
+        <div class="toolbar-left">
+          <input type="search" class="input-search" id="attemptSearch" placeholder="Search paper or attempt #...">
+          <label style="font-size:12px;color:var(--muted);">Group by:
+            <select class="select-ctrl" id="attemptGroupBy">
+              <option value="paper">Paper / Shift (Progression)</option>
+              <option value="date">Attempt Date</option>
+              <option value="status">Status</option>
+              <option value="year_session">Year &amp; Session</option>
+              <option value="none">Flat Chronological</option>
+            </select>
+          </label>
+          <label style="font-size:12px;color:var(--muted);">Status:
+            <select class="select-ctrl" id="attemptStatusFilter">
+              <option value="all">All Statuses</option>
+              <option value="submitted">Submitted</option>
+              <option value="in_progress">In Progress</option>
+              <option value="abandoned">Abandoned</option>
+            </select>
+          </label>
+        </div>
+      </div>
+
+      <div id="analyticsGroupsContainer"></div>
+    </section>
+  </main>
+
+  <!-- Add Question Paper Modal -->
+  <div class="modal-backdrop" id="ingestModal">
+    <div class="modal-box">
+      <div class="modal-head">
+        <span>Add New JEE Main Question Paper</span>
+        <button class="btn btn-outline" id="ingestClose" style="padding:2px 8px;" type="button">&times;</button>
+      </div>
+      <form id="ingestForm">
+        <div class="modal-body">
+          <div class="form-group">
+            <label class="form-label" for="paperPdfInput">1. Question Paper PDF</label>
+            <input type="file" id="paperPdfInput" name="paper_pdf" accept=".pdf,application/pdf" class="file-input" required>
+            <div class="form-hint">Official NTA question paper PDF (with Question IDs &amp; Option IDs).</div>
+          </div>
+
+          <div class="form-group">
+            <span class="form-label">2. Official NTA Final Answer Key PDF</span>
+            <div class="radio-row">
+              <label><input type="radio" name="keyMode" value="existing" id="keyModeExisting" checked> Use stored Answer Key</label>
+              <label><input type="radio" name="keyMode" value="upload" id="keyModeUpload"> Upload new Answer Key PDF</label>
+            </div>
+            <div id="existingKeyWrap">
+              <select class="select-ctrl" id="existingKeySelect" name="existing_key" style="width:100%;"></select>
+              <div class="form-hint">One NTA Session Final Answer Key covers all shifts of that session.</div>
+            </div>
+            <div id="uploadKeyWrap" style="display:none;">
+              <input type="file" id="keyPdfInput" name="key_pdf" accept=".pdf,application/pdf" class="file-input">
+              <div class="form-hint">Upload a new NTA Final Answer Key PDF to parse and store locally.</div>
+            </div>
+          </div>
+
+          <div class="alert-box" id="ingestAlert"></div>
+        </div>
+        <div class="modal-foot">
+          <button class="btn btn-outline" id="ingestCancel" type="button">Cancel</button>
+          <button class="btn btn-green" id="ingestSubmit" type="submit">Parse &amp; Ingest Paper</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Delete Confirmation Modal (Papers & Analytics) -->
+  <div class="modal-backdrop" id="deleteModal">
+    <div class="modal-box">
+      <div class="modal-head" style="background:#b91c1c;">
+        <span id="deleteModalTitle">Confirm Deletion</span>
+        <button class="btn btn-outline" id="deleteClose" style="padding:2px 8px;" type="button">&times;</button>
+      </div>
+      <div class="modal-body">
+        <p id="deleteModalBody" style="margin:0;line-height:1.6;"></p>
+        <div class="alert-box alert-error" id="deleteAlert"></div>
+      </div>
+      <div class="modal-foot">
+        <button class="btn btn-outline" id="deleteCancel" type="button">Cancel</button>
+        <button class="btn btn-danger" id="deleteConfirm" type="button">Delete</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- NTA General Instructions Modal before starting CBT -->
+  <div class="modal-backdrop" id="instModal">
+    <div class="modal-box wide">
+      <div class="modal-head">
+        <span>General Instructions — <span id="instPaperName"></span></span>
+        <button class="btn btn-outline" id="instClose" style="padding:2px 8px;" type="button">&times;</button>
+      </div>
+      <div class="modal-body">
+        <ol style="line-height:1.7;padding-left:20px;">
+          <li>Total duration of examination is <strong id="instDuration">180</strong> minutes. The server-side countdown timer in the top right corner displays remaining time. When the timer reaches zero, the test auto-submits.</li>
+          <li>Marking scheme: <strong>+4</strong> for each correct response, <strong>&minus;1</strong> for each incorrect response, and <strong>0</strong> for unattempted questions.</li>
+          <li>The Question Palette on the right shows the status of each question:
+            <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:10px 0;">
+              <div class="legend-item"><span class="nta-badge st-not_visited">1</span> You have not visited the question yet.</div>
+              <div class="legend-item"><span class="nta-badge st-not_answered">2</span> You have not answered the question.</div>
+              <div class="legend-item"><span class="nta-badge st-answered">3</span> You have answered the question.</div>
+              <div class="legend-item"><span class="nta-badge st-marked_for_review">4</span> Not answered, but marked for review.</div>
+              <div class="legend-item full"><span class="nta-badge st-answered_and_marked">5</span> Answered &amp; Marked for Review (will be considered for evaluation).</div>
+            </div>
+          </li>
+          <li>Clicking a question number directly in the palette navigates without saving an unsaved draft. Click <strong>Save &amp; Next</strong> or <strong>Save &amp; Mark For Review</strong> to save your response.</li>
+          <li>Use the virtual numeric keypad (or keyboard) for Numerical / SA questions.</li>
+        </ol>
+        <label style="display:flex;align-items:center;gap:8px;margin-top:12px;font-weight:600;cursor:pointer;">
+          <input type="checkbox" id="instAgree"> I have read and understood the instructions.
+        </label>
+      </div>
+      <div class="modal-foot">
+        <button class="btn btn-outline" id="instCancel" type="button">Cancel</button>
+        <button class="btn btn-green" id="instProceed" type="button" disabled>Proceed to Test</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="{{ url_for('static', filename='js/dashboard.js') }}"></script>
+</body>
+</html>

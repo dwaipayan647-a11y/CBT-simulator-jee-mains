@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Analytics — {{ paper.paper_name }}</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/cbt.css') }}">
+</head>
+<body data-attempt-id="{{ attempt.id }}">
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-badge">NTA CBT</span>
+      <div>
+        <div class="brand-title">Post-Test Telemetry &amp; Analytics</div>
+        <div class="brand-sub">{{ paper.paper_name }} &middot; Attempt #{{ attempt.id }}</div>
+      </div>
+    </div>
+    <div class="dash-header-actions">
+      <button class="btn btn-danger-outline" id="btnDeleteAttempt" type="button">Delete Analytics</button>
+      <a class="btn btn-outline" href="{{ url_for('views.index') }}">&larr; Back to Dashboard</a>
+    </div>
+  </header>
+
+  <main class="container" id="analyticsRoot">
+    <section class="kpi-grid" id="kpiGrid"></section>
+
+    <section class="card">
+      <h2>Subject-Wise Breakdown</h2>
+      <table class="data-table" id="subjectTable">
+        <thead>
+          <tr>
+            <th>Subject</th>
+            <th>Score</th>
+            <th>Accuracy</th>
+            <th>Attempted</th>
+            <th>Correct</th>
+            <th>Incorrect</th>
+            <th>Unattempted</th>
+            <th>Dropped</th>
+            <th>Time Spent</th>
+          </tr>
+        </thead>
+        <tbody></tbody>
+      </table>
+    </section>
+
+    <section class="highlights-grid">
+      <div class="card">
+        <h3>Highest Time Spent</h3>
+        <div id="hlTime"></div>
+      </div>
+      <div class="card">
+        <h3>High Revision (Visits / Changes &ge; 3)</h3>
+        <div id="hlRevision"></div>
+      </div>
+      <div class="card">
+        <h3>Wrong Answers</h3>
+        <div id="hlWrong"></div>
+      </div>
+    </section>
+
+    <section class="card">
+      <h2>Question-by-Question Telemetry &amp; Answer Key</h2>
+      <div class="filter-bar">
+        <label>Subject:
+          <select id="filterSubject">
+            <option value="ALL">All Subjects</option>
+            <option value="Mathematics">Mathematics</option>
+            <option value="Physics">Physics</option>
+            <option value="Chemistry">Chemistry</option>
+          </select>
+        </label>
+        <label>Outcome:
+          <select id="filterOutcome">
+            <option value="ALL">All Outcomes</option>
+            <option value="correct">Correct</option>
+            <option value="incorrect">Incorrect</option>
+            <option value="unattempted">Unattempted</option>
+            <option value="dropped">Dropped</option>
+          </select>
+        </label>
+      </div>
+      <table class="data-table" id="questionsTable">
+        <thead>
+          <tr>
+            <th>Q#</th>
+            <th>Subject</th>
+            <th>Type</th>
+            <th>Outcome</th>
+            <th>Marks</th>
+            <th>Your Answer</th>
+            <th>Correct Answer</th>
+            <th>Time</th>
+            <th>Visits</th>
+            <th>Changes</th>
+            <th>Inspect</th>
+          </tr>
+        </thead>
+        <tbody></tbody>
+      </table>
+    </section>
+  </main>
+
+  <script src="{{ url_for('static', filename='js/analytics.js') }}"></script>
+</body>
+</html>
