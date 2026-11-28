@@ -74,7 +74,8 @@ def parse_question_paper(pdf_path: str | Path, media_root: str | Path, slug: str
             exam_date = f"{int(y):04d}-{_MONTHS[mon]:02d}-{int(d):02d}"
         shift = {"1": "First", "2": "Second"}.get(sh)
     if not (exam_date and shift):
-        paper.diagnostics.append(f"could not derive date/shift from paper name {paper_name!r}")
+        # Fail before writing any media so a bad PDF never leaves orphaned files behind.
+        raise QuestionPaperParseError(f"could not derive exam date/shift from paper name {paper_name!r}")
     paper.exam_date, paper.shift = exam_date, shift
     dur, tot = _lookup(texts, "Duration :"), _lookup(texts, "Total Marks :")
     paper.duration_minutes = int(dur) if dur and dur.isdigit() else None

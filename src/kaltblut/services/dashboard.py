@@ -27,7 +27,10 @@ def discover_answer_keys(conn, raw_root: str | Path) -> list[dict]:
     for path in candidates:
         try:
             shifts = parse_answer_key(path)
-        except (AnswerKeyParseError, Exception):
+        except AnswerKeyParseError:
+            continue  # expected: question-paper PDFs in the same folder are not answer keys
+        except Exception:
+            log.exception("unexpected error while probing %s as an answer key", path)
             continue
         if not shifts:
             continue
