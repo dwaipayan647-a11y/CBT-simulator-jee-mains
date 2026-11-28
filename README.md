@@ -2,6 +2,14 @@
 
 A local Python + Flask + SQLite **Computer-Based Test (CBT)** simulator and analytics workbench modeled strictly after the official **NTA JEE (Main)** exam interface.
 
+## Supported PDF Formats (Official NTA Only)
+
+> **Important:** This application is built specifically for **official NTA JEE (Main) Paper 1 (B.E./B.Tech.) Question Paper PDFs** paired with the matching **official NTA Final Answer Key PDF**.
+
+- **Question Papers:** Must be official NTA-issued PDFs containing selectable `Question ID` and `Option ID` metadata (bilingual English + Hindi official NTA PDFs are supported — only the English version is extracted).
+- **Answer Keys:** Official NTA Final Answer Key PDFs (supports 2024, 2025, and 2026 NTA header and table layouts).
+- **Not Supported:** Scanned/flattened image-only PDFs with no selectable text layer, third-party re-typeset coaching PDFs missing NTA Question/Option IDs, and B.Arch / B.Planning papers.
+
 ## Features
 - **Official NTA PDF Ingestion Pipeline (`ingestion/`):**
   - Parses multi-shift NTA Final Answer Key PDFs across India & Outside India scopes.
