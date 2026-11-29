@@ -6,6 +6,8 @@
   let activeTab = window.location.hash === "#analytics" ? "analytics" : "papers";
   let selectedPaperId = null;
   let pendingDelete = null;
+  let ingestRunning = false;
+  let ingestCancelled = false;
 
   function esc(str) {
     return String(str ?? "")
@@ -348,6 +350,73 @@
     $("keyPdfInput").required = upload;
   }
 
+  function getSelectedPaperFiles() {
+    const isFolder = $("paperModeFolder").checked;
+    const raw = Array.from((isFolder ? $("paperFolderInput") : $("paperPdfInput")).files || []);
+    const pdfs = raw
+      .filter((f) => !f.name.startsWith(".") && f.name.toLowerCase().endsWith(".pdf"))
+      .sort((a, b) => (a.webkitRelativePath || a.name).localeCompare(b.webkitRelativePath || b.name));
+    const ignored = raw.length - pdfs.length;
+    return { pdfs, ignored, isFolder };
+  }
+
+  function updatePaperSelectionSummary() {
+    const { pdfs, ignored, isFolder } = getSelectedPaperFiles();
+    const summaryEl = $("paperSelectionSummary");
+    if (!pdfs.length && !ignored) {
+      summaryEl.style.display = "none";
+      summaryEl.textContent = "";
+    } else if (!pdfs.length) {
+      summaryEl.style.display = "block";
+      summaryEl.textContent = `No .pdf files found in selection (${ignored} non-PDF file${ignored === 1 ? "" : "s"} ignored).`;
+    } else if (pdfs.length === 1 && !isFolder && !ignored) {
+      summaryEl.style.display = "none";
+      summaryEl.textContent = "";
+    } else {
+      const folderPart = isFolder ? " in selected folder" : "";
+      const ignoredPart = ignored ? ` (${ignored} non-PDF file${ignored === 1 ? "" : "s"} ignored)` : "";
+      summaryEl.style.display = "block";
+      summaryEl.textContent = `${pdfs.length} PDF file${pdfs.length === 1 ? "" : "s"} ready${folderPart}${ignoredPart}.`;
+    }
+    if (!ingestRunning) {
+      $("ingestSubmit").textContent = pdfs.length > 1
+        ? `Parse & Ingest ${pdfs.length} Papers`
+        : "Parse & Ingest Paper";
+    }
+  }
+
+  function togglePaperMode() {
+    const isFolder = $("paperModeFolder").checked;
+    $("paperFilesWrap").style.display = isFolder ? "none" : "block";
+    $("paperFolderWrap").style.display = isFolder ? "block" : "none";
+    $("paperPdfInput").required = !isFolder;
+    $("paperFolderInput").required = isFolder;
+    updatePaperSelectionSummary();
+  }
+
+  function setIngestControlsDisabled(disabled) {
+    [
+      "paperModeFiles", "paperModeFolder", "paperPdfInput", "paperFolderInput",
+      "keyModeExisting", "keyModeUpload", "existingKeySelect", "keyPdfInput", "ingestSubmit"
+    ].forEach((id) => {
+      const el = $(id);
+      if (el) el.disabled = disabled;
+    });
+    if (!disabled && !(state?.available_keys?.length)) {
+      $("keyModeExisting").disabled = true;
+    }
+  }
+
+  function appendBatchRow(kind, filename, detail) {
+    const li = document.createElement("li");
+    li.className = `batch-${kind}`;
+    const icon = kind === "ok" ? "✓" : kind === "skip" ? "⊘" : "✕";
+    li.innerHTML = `<span class="batch-file">${icon} ${esc(filename)}</span><span class="batch-detail">${esc(detail)}</span>`;
+    const list = $("ingestBatchResults");
+    list.appendChild(li);
+    list.scrollTop = list.scrollHeight;
+  }
+
   function setAlert(id, type, msg) {
     const el = $(id);
     if (!msg) { el.className = "alert-box"; el.textContent = ""; return; }
@@ -356,10 +425,18 @@
   }
 
   function openIngestModal() {
+    ingestRunning = false;
+    ingestCancelled = false;
     $("ingestForm").reset();
+    $("paperModeFiles").checked = true;
+    togglePaperMode();
     populateStoredKeys();
+    setIngestControlsDisabled(false);
     setAlert("ingestAlert", null, "");
-    $("ingestSubmit").disabled = false;
+    $("ingestProgressWrap").style.display = "none";
+    $("ingestBatchResults").innerHTML = "";
+    $("ingestProgressBar").style.width = "0%";
+    $("ingestCancel").textContent = "Cancel";
     $("ingestSubmit").textContent = "Parse & Ingest Paper";
     $("ingestModal").classList.add("open");
   }
@@ -432,56 +509,179 @@
     // Ingest modal
     $("btnOpenIngest").addEventListener("click", openIngestModal);
     $("btnAddPaperInline").addEventListener("click", openIngestModal);
-    const closeIngest = () => $("ingestModal").classList.remove("open");
+    const closeIngest = () => {
+      if (ingestRunning) {
+        ingestCancelled = true;
+        $("ingestProgressText").textContent = "Stopping after current paper...";
+        return;
+      }
+      $("ingestModal").classList.remove("open");
+    };
     $("ingestClose").addEventListener("click", closeIngest);
     $("ingestCancel").addEventListener("click", closeIngest);
+    $("paperModeFiles").addEventListener("change", togglePaperMode);
+    $("paperModeFolder").addEventListener("change", togglePaperMode);
+    $("paperPdfInput").addEventListener("change", updatePaperSelectionSummary);
+    $("paperFolderInput").addEventListener("change", updatePaperSelectionSummary);
     $("keyModeExisting").addEventListener("change", toggleKeyMode);
     $("keyModeUpload").addEventListener("change", toggleKeyMode);
 
     $("ingestForm").addEventListener("submit", async (e) => {
       e.preventDefault();
-      const fd = new FormData();
-      const paperFile = $("paperPdfInput").files[0];
-      if (!paperFile) {
-        setAlert("ingestAlert", "error", "Please select a Question Paper PDF.");
+      const { pdfs } = getSelectedPaperFiles();
+      if (!pdfs.length) {
+        setAlert("ingestAlert", "error", "Please select at least one Question Paper PDF.");
         return;
       }
-      fd.append("paper_pdf", paperFile);
-      if ($("keyModeUpload").checked) {
-        const keyFile = $("keyPdfInput").files[0];
-        if (!keyFile) {
-          setAlert("ingestAlert", "error", "Please select an Answer Key PDF.");
-          return;
-        }
-        fd.append("key_pdf", keyFile);
-      } else {
-        fd.append("existing_key", $("existingKeySelect").value);
+
+      const uploadKey = $("keyModeUpload").checked;
+      const keyFile = uploadKey ? $("keyPdfInput").files[0] : null;
+      let resolvedExistingKey = uploadKey ? null : $("existingKeySelect").value;
+      if (uploadKey && !keyFile) {
+        setAlert("ingestAlert", "error", "Please select an Answer Key PDF.");
+        return;
+      }
+      if (!uploadKey && !resolvedExistingKey) {
+        setAlert("ingestAlert", "error", "Please select a stored Answer Key or upload a new one.");
+        return;
       }
 
-      $("ingestSubmit").disabled = true;
-      $("ingestSubmit").textContent = "Parsing & Linking...";
-      setAlert("ingestAlert", "info", "Extracting question images and linking against NTA answer key...");
+      const isBatch = pdfs.length > 1;
+      ingestRunning = true;
+      ingestCancelled = false;
+      setIngestControlsDisabled(true);
+      $("ingestSubmit").textContent = isBatch ? `Ingesting 0 / ${pdfs.length}...` : "Parsing & Linking...";
+      $("ingestCancel").textContent = isBatch ? "Stop" : "Cancel";
 
-      try {
-        const res = await fetch("/api/papers/ingest", { method: "POST", body: fd });
-        const data = await res.json().catch(() => ({}));
-        if (!res.ok) {
-          setAlert("ingestAlert", "error", data.message || "Ingestion failed.");
-          $("ingestSubmit").disabled = false;
-          $("ingestSubmit").textContent = "Parse & Ingest Paper";
-          return;
+      if (isBatch) {
+        setAlert("ingestAlert", null, "");
+        $("ingestProgressWrap").style.display = "block";
+        $("ingestBatchResults").innerHTML = "";
+        $("ingestProgressBar").style.width = "0%";
+        $("ingestProgressCount").textContent = `0 / ${pdfs.length}`;
+      } else {
+        $("ingestProgressWrap").style.display = "none";
+        setAlert("ingestAlert", "info", "Extracting question images and linking against NTA answer key...");
+      }
+
+      let loaded = 0;
+      let skipped = 0;
+      let failed = 0;
+      let abortedByBadKey = false;
+      let singleSuccessMsg = "";
+
+      for (let i = 0; i < pdfs.length; i++) {
+        if (ingestCancelled) break;
+        const paperFile = pdfs[i];
+        const displayName = paperFile.webkitRelativePath || paperFile.name;
+
+        if (isBatch) {
+          $("ingestSubmit").textContent = `Ingesting ${i + 1} / ${pdfs.length}...`;
+          $("ingestProgressText").textContent = `Processing ${paperFile.name}...`;
+          $("ingestProgressCount").textContent = `${i} / ${pdfs.length}`;
         }
-        const diagCount = (data.paper_diagnostics?.length || 0) + (data.link_diagnostics?.length || 0);
-        setAlert("ingestAlert", "success",
-          `Loaded "${data.paper.paper_name}" (${data.question_count} questions, ${data.option_count} options` +
-          (diagCount ? `, ${diagCount} review flags` : "") + ")."
-        );
+
+        // Skip if the selected answer key PDF itself is inside the chosen folder
+        if (isBatch && (
+          (keyFile && paperFile.name === keyFile.name && paperFile.size === keyFile.size) ||
+          (!uploadKey && resolvedExistingKey && paperFile.name === resolvedExistingKey)
+        )) {
+          skipped++;
+          appendBatchRow("skip", displayName, "Skipped (selected answer key)");
+          $("ingestProgressBar").style.width = `${Math.round(((i + 1) / pdfs.length) * 100)}%`;
+          $("ingestProgressCount").textContent = `${i + 1} / ${pdfs.length}`;
+          continue;
+        }
+
+        const fd = new FormData();
+        fd.append("paper_pdf", paperFile);
+        if (resolvedExistingKey) {
+          fd.append("existing_key", resolvedExistingKey);
+        } else {
+          fd.append("key_pdf", keyFile);
+        }
+
+        try {
+          const res = await fetch("/api/papers/ingest", { method: "POST", body: fd });
+          const data = await res.json().catch(() => ({}));
+          if (res.ok) {
+            loaded++;
+            if (data.key_filename) resolvedExistingKey = data.key_filename;
+            const diagCount = (data.paper_diagnostics?.length || 0) + (data.link_diagnostics?.length || 0);
+            const detail = `${data.paper.paper_name} (${data.question_count} Qs${diagCount ? `, ${diagCount} flags` : ""})`;
+            if (isBatch) {
+              appendBatchRow("ok", displayName, detail);
+            } else {
+              singleSuccessMsg =
+                `Loaded "${data.paper.paper_name}" (${data.question_count} questions, ${data.option_count} options` +
+                (diagCount ? `, ${diagCount} review flags` : "") + ").";
+            }
+          } else if (res.status === 409) {
+            skipped++;
+            if (isBatch) {
+              appendBatchRow("skip", displayName, "Already ingested");
+            } else {
+              setAlert("ingestAlert", "error", data.message || "Paper already exists.");
+            }
+          } else if (data.error === "invalid_answer_key") {
+            failed++;
+            abortedByBadKey = true;
+            const msg = data.message || "Invalid Answer Key PDF.";
+            if (isBatch) appendBatchRow("err", displayName, msg);
+            setAlert("ingestAlert", "error", `Answer Key error: ${msg}`);
+            break;
+          } else {
+            failed++;
+            const msg = data.message || "Ingestion failed.";
+            if (isBatch) {
+              appendBatchRow("err", displayName, msg);
+            } else {
+              setAlert("ingestAlert", "error", msg);
+            }
+          }
+        } catch (_) {
+          failed++;
+          if (isBatch) {
+            appendBatchRow("err", displayName, "Network error");
+          } else {
+            setAlert("ingestAlert", "error", "Network error while uploading PDF.");
+          }
+        }
+
+        if (isBatch) {
+          $("ingestProgressBar").style.width = `${Math.round(((i + 1) / pdfs.length) * 100)}%`;
+          $("ingestProgressCount").textContent = `${i + 1} / ${pdfs.length}`;
+        }
+      }
+
+      ingestRunning = false;
+      setIngestControlsDisabled(false);
+      $("ingestCancel").textContent = "Close";
+      updatePaperSelectionSummary();
+
+      if (loaded > 0) {
         await loadDashboard();
-        setTimeout(closeIngest, 1100);
-      } catch (_) {
-        setAlert("ingestAlert", "error", "Network error while uploading PDF.");
-        $("ingestSubmit").disabled = false;
-        $("ingestSubmit").textContent = "Parse & Ingest Paper";
+      }
+
+      if (!isBatch) {
+        if (loaded === 1) {
+          setAlert("ingestAlert", "success", singleSuccessMsg);
+          setTimeout(() => $("ingestModal").classList.remove("open"), 1100);
+        } else {
+          $("ingestCancel").textContent = "Cancel";
+        }
+        return;
+      }
+
+      const doneLabel = ingestCancelled ? "Stopped" : abortedByBadKey ? "Aborted" : "Completed";
+      $("ingestProgressText").textContent = `${doneLabel}: ${loaded} loaded, ${skipped} skipped, ${failed} failed`;
+      if (!abortedByBadKey) {
+        const alertType = failed === 0 && loaded > 0 ? "success" : loaded === 0 && failed > 0 ? "error" : "info";
+        const parts = [`${loaded} loaded`];
+        if (skipped) parts.push(`${skipped} skipped`);
+        if (failed) parts.push(`${failed} failed`);
+        if (ingestCancelled) parts.push("stopped early");
+        setAlert("ingestAlert", alertType, `Batch finished: ${parts.join(", ")}.`);
       }
     });
 

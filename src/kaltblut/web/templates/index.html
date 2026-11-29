@@ -126,15 +126,26 @@
   <div class="modal-backdrop" id="ingestModal">
     <div class="modal-box">
       <div class="modal-head">
-        <span>Add New JEE Main Question Paper</span>
+        <span>Add JEE Main Question Paper(s)</span>
         <button class="btn btn-outline" id="ingestClose" style="padding:2px 8px;" type="button">&times;</button>
       </div>
       <form id="ingestForm">
         <div class="modal-body">
           <div class="form-group">
-            <label class="form-label" for="paperPdfInput">1. Question Paper PDF</label>
-            <input type="file" id="paperPdfInput" name="paper_pdf" accept=".pdf,application/pdf" class="file-input" required>
-            <div class="form-hint">Official NTA question paper PDF (with Question IDs &amp; Option IDs).</div>
+            <span class="form-label">1. Question Paper PDF(s)</span>
+            <div class="radio-row">
+              <label><input type="radio" name="paperMode" value="files" id="paperModeFiles" checked> Select PDF file(s)</label>
+              <label><input type="radio" name="paperMode" value="folder" id="paperModeFolder"> Select folder of PDFs</label>
+            </div>
+            <div id="paperFilesWrap">
+              <input type="file" id="paperPdfInput" name="paper_pdf" accept=".pdf,application/pdf" class="file-input" multiple required>
+              <div class="form-hint">Pick one or more official NTA question paper PDFs (with Question IDs &amp; Option IDs).</div>
+            </div>
+            <div id="paperFolderWrap" style="display:none;">
+              <input type="file" id="paperFolderInput" webkitdirectory directory multiple class="file-input">
+              <div class="form-hint">Select a folder of official NTA question paper PDFs. Non-PDF files are ignored automatically.</div>
+            </div>
+            <div class="selection-summary" id="paperSelectionSummary" style="display:none;"></div>
           </div>
 
           <div class="form-group">
@@ -151,6 +162,17 @@
               <input type="file" id="keyPdfInput" name="key_pdf" accept=".pdf,application/pdf" class="file-input">
               <div class="form-hint">Upload a new NTA Final Answer Key PDF to parse and store locally.</div>
             </div>
+          </div>
+
+          <div class="batch-progress-wrap" id="ingestProgressWrap" style="display:none;">
+            <div class="batch-progress-head">
+              <span id="ingestProgressText">Preparing...</span>
+              <span id="ingestProgressCount"></span>
+            </div>
+            <div class="progress-track">
+              <div class="progress-fill" id="ingestProgressBar" style="width:0%;"></div>
+            </div>
+            <ul class="batch-results" id="ingestBatchResults"></ul>
           </div>
 
           <div class="alert-box" id="ingestAlert"></div>

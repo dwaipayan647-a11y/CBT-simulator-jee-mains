@@ -5,6 +5,7 @@ import hashlib
 from pathlib import Path
 import tempfile
 import time
+import uuid
 
 from flask import Blueprint, current_app, jsonify, request
 from werkzeug.utils import secure_filename
@@ -137,7 +138,7 @@ def ingest_paper():
         paper_file.save(str(tmp_paper_path))
 
         shifts = parse_answer_key(key_path)
-        unique_slug = f"paper_{int(time.time() * 1000)}"
+        unique_slug = f"paper_{int(time.time() * 1000)}_{uuid.uuid4().hex[:6]}"
         parsed = parse_question_paper(tmp_paper_path, media_root, slug=unique_slug)
         parsed.source_pdf = paper_name_clean
         for q in parsed.questions:
@@ -149,6 +150,7 @@ def ingest_paper():
         paper_row = repo.get_paper(_db(), paper_id)
         return jsonify(
             paper=paper_row,
+            key_filename=key_path.name,
             question_count=len(parsed.questions),
             option_count=sum(len(q.options) for q in parsed.questions),
             paper_diagnostics=parsed.diagnostics,
@@ -159,7 +161,12 @@ def ingest_paper():
         if key_is_new and saved_key_path and saved_key_path.exists():
             saved_key_path.unlink(missing_ok=True)
         raise svc.AttemptError(str(exc), 409, "paper_already_exists") from exc
-    except (AnswerKeyParseError, QuestionPaperParseError, LinkError, ValueError, RuntimeError) as exc:
+    except AnswerKeyParseError as exc:
+        cleanup_media_files(media_root, extracted_paths)
+        if key_is_new and saved_key_path and saved_key_path.exists():
+            saved_key_path.unlink(missing_ok=True)
+        raise svc.AttemptError(str(exc), 400, "invalid_answer_key") from exc
+    except (QuestionPaperParseError, LinkError, ValueError, RuntimeError) as exc:
         cleanup_media_files(media_root, extracted_paths)
         if key_is_new and saved_key_path and saved_key_path.exists():
             saved_key_path.unlink(missing_ok=True)

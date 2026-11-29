@@ -142,3 +142,156 @@ def test_ingest_real_pdfs_via_api_and_reuse_stored_key(tmp_path):
         )
     assert re.status_code == 201
     assert re.get_json()["question_count"] == 75
+    assert re.get_json()["key_filename"] == KEY_PDF.name
+
+
+def test_dashboard_html_has_folder_picker_for_papers_only(app_ctx):
+    _, client, _, _ = app_ctx
+    html = client.get("/").data.decode("utf-8")
+    assert 'id="paperModeFolder"' in html
+    assert 'id="paperFolderInput"' in html
+    assert "webkitdirectory" in html
+    assert 'id="paperPdfInput"' in html and "multiple" in html
+    # Answer key input remains single-file only
+    key_line = next(line for line in html.splitlines() if 'id="keyPdfInput"' in line)
+    assert "webkitdirectory" not in key_line
+    assert "multiple" not in key_line
+
+
+def test_api_ingest_invalid_key_error_code_and_key_reuse(tmp_path, monkeypatch):
+    from kaltblut.ingestion.answer_key_parser import AnswerKeyParseError
+    from kaltblut.ingestion.question_paper_parser import QuestionPaperParseError
+    from kaltblut.web import api as api_mod
+
+    media, raw = tmp_path / "media", tmp_path / "raw"
+    app = create_app(tmp_path / "batch.db", media, raw)
+    client = app.test_client()
+
+    # 1. Invalid answer key returns distinct error code so batch UI can abort early
+    def bad_key(_path):
+        raise AnswerKeyParseError("not a valid NTA answer key")
+
+    monkeypatch.setattr(api_mod, "parse_answer_key", bad_key)
+    res = client.post(
+        "/api/papers/ingest",
+        data={"paper_pdf": (io.BytesIO(b"%PDF-1.4"), "p1.pdf"), "key_pdf": (io.BytesIO(b"%PDF-1.4"), "bad_key.pdf")},
+        content_type="multipart/form-data",
+    )
+    assert res.status_code == 400
+    assert res.get_json()["error"] == "invalid_answer_key"
+    assert list(raw.glob("*.pdf")) == []
+
+    # 2. Sequential batch: paper1 uploads key -> returns key_filename -> paper2 reuses existing_key
+    call_idx = {"n": 0}
+    shifts_dates = ["2026-04-02", "2026-04-03"]
+
+    monkeypatch.setattr(api_mod, "parse_answer_key", lambda _path: ["dummy_shift"])
+
+    def fake_parse_paper(path, media_root, slug=None):
+        content = Path(path).read_bytes()
+        if content == b"CORRUPT":
+            raise QuestionPaperParseError("corrupt paper")
+        idx = 0 if content == b"PAPER1" else 1
+        paper, _ = synthetic()
+        paper.paper_name = f"Synthetic Shift {idx + 1}"
+        paper.exam_date = shifts_dates[idx]
+        call_idx["n"] += 1
+        return paper
+
+    def fake_link(paper, _shifts):
+        _, linked = synthetic()
+        linked.scope = dict(linked.scope, exam_date=paper.exam_date)
+        return linked
+
+    monkeypatch.setattr(api_mod, "parse_question_paper", fake_parse_paper)
+    monkeypatch.setattr(api_mod, "link", fake_link)
+
+    # First file in folder is corrupt -> fails 400, does not leave key behind
+    r_bad = client.post(
+        "/api/papers/ingest",
+        data={"paper_pdf": (io.BytesIO(b"CORRUPT"), "bad.pdf"), "key_pdf": (io.BytesIO(b"KEYDATA"), "session_key.pdf")},
+        content_type="multipart/form-data",
+    )
+    assert r_bad.status_code == 400
+    assert r_bad.get_json()["error"] == "ingestion_failed"
+    assert list(raw.glob("*.pdf")) == []
+
+    # Second file succeeds and persists key, returning key_filename
+    r1 = client.post(
+        "/api/papers/ingest",
+        data={"paper_pdf": (io.BytesIO(b"PAPER1"), "p1.pdf"), "key_pdf": (io.BytesIO(b"KEYDATA"), "session_key.pdf")},
+        content_type="multipart/form-data",
+    )
+    assert r1.status_code == 201
+    key_filename = r1.get_json()["key_filename"]
+    assert key_filename == "session_key.pdf"
+
+    # Third file reuses existing_key
+    r2 = client.post(
+        "/api/papers/ingest",
+        data={"paper_pdf": (io.BytesIO(b"PAPER2"), "p2.pdf"), "existing_key": key_filename},
+        content_type="multipart/form-data",
+    )
+    assert r2.status_code == 201
+    assert r2.get_json()["paper"]["exam_date"] == "2026-04-03"
+
+    # Duplicate returns 409
+    r_dup = client.post(
+        "/api/papers/ingest",
+        data={"paper_pdf": (io.BytesIO(b"PAPER1"), "p1_copy.pdf"), "existing_key": key_filename},
+        content_type="multipart/form-data",
+    )
+    assert r_dup.status_code == 409
+    assert len(client.get("/api/papers").get_json()["papers"]) == 2
+
+
+def test_cli_load_db_folder_ingestion(tmp_path, monkeypatch, capsys):
+    from kaltblut.ingestion import load_db as cli_mod
+    from kaltblut.ingestion.question_paper_parser import QuestionPaperParseError
+
+    folder = tmp_path / "papers"
+    nested = folder / "day2"
+    nested.mkdir(parents=True)
+    key_pdf = folder / "answer_key.pdf"
+    key_pdf.write_bytes(b"KEY")
+    (folder / "notes.txt").write_text("ignore me")
+    (folder / "p1.pdf").write_bytes(b"PAPER1")
+    (folder / "p1_dup.pdf").write_bytes(b"PAPER1")
+    (folder / "corrupt.pdf").write_bytes(b"CORRUPT")
+    (nested / "p2.pdf").write_bytes(b"PAPER2")
+
+    monkeypatch.setattr(cli_mod, "parse_answer_key", lambda _p: ["dummy_shift"])
+
+    def fake_parse_paper(path, media_root, slug=None):
+        raw = Path(path).read_bytes()
+        if raw == b"CORRUPT":
+            raise QuestionPaperParseError("unreadable")
+        paper, _ = synthetic()
+        paper.exam_date = "2026-04-02" if raw == b"PAPER1" else "2026-04-03"
+        paper.paper_name = f"Paper {paper.exam_date}"
+        return paper
+
+    def fake_link(paper, _shifts):
+        _, linked = synthetic()
+        linked.scope = dict(linked.scope, exam_date=paper.exam_date)
+        return linked
+
+    monkeypatch.setattr(cli_mod, "parse_question_paper", fake_parse_paper)
+    monkeypatch.setattr(cli_mod, "link", fake_link)
+
+    db_path = tmp_path / "cli.db"
+    media_dir = tmp_path / "media"
+    rc = cli_mod.main([
+        "--key", str(key_pdf),
+        "--paper-dir", str(folder),
+        "--media", str(media_dir),
+        "--db", str(db_path),
+    ])
+    assert rc == 0
+    out = capsys.readouterr().out
+    assert "2 loaded, 1 skipped, 1 failed (out of 4 PDFs)" in out
+
+    conn = connect(db_path)
+    count = conn.execute("SELECT COUNT(*) FROM papers").fetchone()[0]
+    conn.close()
+    assert count == 2
