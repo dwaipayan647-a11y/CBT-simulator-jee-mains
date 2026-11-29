@@ -295,3 +295,25 @@ def test_cli_load_db_folder_ingestion(tmp_path, monkeypatch, capsys):
     count = conn.execute("SELECT COUNT(*) FROM papers").fetchone()[0]
     conn.close()
     assert count == 2
+
+
+def test_delete_paper_preserves_unrelated_raw_answer_keys(tmp_path):
+    media, raw = tmp_path / "media", tmp_path / "raw"
+    raw.mkdir(parents=True)
+    own_key = raw / "2026_s2_key.pdf"
+    unrelated_key = raw / "2025_s1_key.pdf"
+    own_key.write_bytes(b"%PDF-own")
+    unrelated_key.write_bytes(b"%PDF-keep")
+
+    app = create_app(tmp_path / "preserve.db", media, raw)
+    conn = connect(app.config["DB_PATH"])
+    paper, linked = synthetic()
+    pid = load_paper(conn, paper, linked, str(own_key))
+    conn.close()
+
+    client = app.test_client()
+    res = client.delete(f"/api/papers/{pid}")
+    assert res.status_code == 200
+    assert res.get_json()["removed_raw_files"] == 1
+    assert not own_key.exists()
+    assert unrelated_key.exists()

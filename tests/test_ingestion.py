@@ -158,3 +158,52 @@ def test_link_fails_when_ids_do_not_match(paper, key_shifts):
     only_outside = [s for s in key_shifts if s.scope.center_type != "India"]
     with pytest.raises(LinkError):
         select_key_shift(paper, only_outside)
+
+
+def test_rule_mcq_remarks_and_wrapped_multi_answers():
+    raw = "11 (for all medium) & 12 (also for Hindi & Gujarati)"
+    r = build_rule(raw, "MCQ", ["11", "12", "13", "14"])
+    assert r["rule_type"] == "multi_option" and r["option_ids"] == ["11", "12"]
+
+
+def test_grade_non_finite_numeric_response_is_incorrect_not_crash():
+    rule = build_rule("5", "SA", [])
+    for bad in ("Infinity", "NaN", "-Infinity"):
+        assert grade(rule, bad, 4.0, -1.0).outcome == "incorrect"
+    open_rule = build_rule("Any non-negative Integer", "SA", [])
+    assert grade(open_rule, "NaN", 4.0, -1.0).outcome == "incorrect"
+
+
+def test_sa_numeric_range_and_comma_sets_and_truncated_link_guard():
+    from kaltblut.ingestion.models import KeyEntry, KeyScope, KeyShift, ParsedPaper, ParsedQuestion
+
+    rng = build_rule("2.5 to 2.7", "SA", [])
+    assert rng["rule_type"] == "numeric_range"
+    assert grade(rng, "2.6", 4, -1).is_correct
+    assert not grade(rng, "2.8", 4, -1).is_correct
+
+    s_comma = build_rule("38, -38 (both accepted)", "SA", [])
+    assert s_comma["rule_type"] == "numeric_set" and s_comma["values"] == ["38", "-38"]
+
+    # Truncated paper (2 of 75 questions) is rejected rather than silently linked
+    entries = [KeyEntry(str(1000 + i), "Mathematics", "1") for i in range(75)]
+    ks = KeyShift(KeyScope(2025, "1", "2025-01-28", "First", "India"), 1, entries)
+    trunc_paper = ParsedPaper(
+        "Truncated", "2025-01-28", "First", 180, 300, "t.pdf",
+        [ParsedQuestion(1, "1000", "SA", "Mathematics", "Mathematics Section A", "1"),
+         ParsedQuestion(2, "1001", "SA", "Mathematics", "Mathematics Section A", "1")],
+    )
+    with pytest.raises(LinkError, match="truncated"):
+        link(trunc_paper, [ks])
+
+    # Unsupported B.Arch subject is rejected cleanly with LinkError
+    barch_shift = KeyShift(
+        KeyScope(2025, "1", "2025-01-30", "First", "India"), 1,
+        [KeyEntry("2000", "Drawing", "1")],
+    )
+    barch_paper = ParsedPaper(
+        "BArch", "2025-01-30", "First", 180, 400, "b.pdf",
+        [ParsedQuestion(1, "2000", "SA", "Mathematics", "Mathematics", "1")],
+    )
+    with pytest.raises(LinkError, match="unsupported subject"):
+        link(barch_paper, [barch_shift])

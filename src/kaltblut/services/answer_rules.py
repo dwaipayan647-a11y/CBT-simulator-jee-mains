@@ -4,7 +4,10 @@ from __future__ import annotations
 import re
 from decimal import Decimal, InvalidOperation
 
-RULE_TYPES = ("single_option", "multi_option", "numeric_exact", "numeric_set", "dropped", "open_rule", "unresolved")
+RULE_TYPES = (
+    "single_option", "multi_option", "numeric_exact", "numeric_set",
+    "numeric_range", "dropped", "open_rule", "unresolved",
+)
 
 
 class AnswerRuleError(ValueError):
@@ -13,9 +16,12 @@ class AnswerRuleError(ValueError):
 
 def _dec(s: str) -> Decimal:
     try:
-        return Decimal(s.strip())
+        d = Decimal(s.strip())
     except InvalidOperation as exc:
         raise AnswerRuleError(f"not a number: {s!r}") from exc
+    if not d.is_finite():  # NaN / Infinity would crash int()/comparisons downstream
+        raise AnswerRuleError(f"not a finite number: {s!r}")
+    return d
 
 
 def normalize_number(s: str) -> str:
@@ -33,7 +39,8 @@ def build_rule(raw: str, question_type: str, option_ids: list[str]) -> dict:
     if low in ("dropped", "drop"):
         return {"rule_type": "dropped", "award_policy": "all_candidates", **base}
     if question_type == "MCQ":
-        toks = [t.strip() for t in re.split(r"(?:,|\bor\b|&|/|\s)+", raw_n, flags=re.I) if t.strip()]
+        mcq_raw = re.sub(r"\([^)]*\)", " ", raw_n)  # drop remarks like "(for all medium)", "(also for Hindi)"
+        toks = [t.strip() for t in re.split(r"(?:,|\bor\b|\band\b|&|/|\s)+", mcq_raw, flags=re.I) if t.strip()]
         if not toks or not all(t.isdigit() for t in toks):
             raise AnswerRuleError(f"MCQ key {raw_n!r} is not a list of option ids")
         missing = [t for t in toks if t not in option_ids]
@@ -43,11 +50,25 @@ def build_rule(raw: str, question_type: str, option_ids: list[str]) -> dict:
             raise AnswerRuleError(f"duplicate option ids in key {raw_n!r}")
         return {"rule_type": "single_option" if len(toks) == 1 else "multi_option", "option_ids": toks, **base}
     if question_type == "SA":
-        if re.sub(r"[\s-]", "", low) == "anynonnegativeinteger":
+        sa_raw = re.sub(r"\([^)]*\)", " ", raw_n).strip()
+        if re.sub(r"[\s-]", "", sa_raw.lower()) == "anynonnegativeinteger":
             return {"rule_type": "open_rule", "condition": "non_negative_integer", **base}
-        parts = re.split(r"\s+or\s+", raw_n, flags=re.I)
+        m_rng = re.match(r"^([+-]?\d+(?:\.\d+)?)\s+to\s+([+-]?\d+(?:\.\d+)?)$", sa_raw, flags=re.I)
+        if m_rng:
+            lo_d, hi_d = _dec(m_rng.group(1)), _dec(m_rng.group(2))
+            if lo_d > hi_d:
+                lo_d, hi_d = hi_d, lo_d
+            return {
+                "rule_type": "numeric_range",
+                "min": normalize_number(str(lo_d)),
+                "max": normalize_number(str(hi_d)),
+                **base,
+            }
+        parts = [p.strip() for p in re.split(r"(?:\s+or\s+|\s+and\s+|,|&)+", sa_raw, flags=re.I) if p.strip()]
+        if not parts:
+            raise AnswerRuleError(f"unrecognised SA key {raw_n!r}")
         try:
-            vals = [normalize_number(p) for p in parts]
+            vals = list(dict.fromkeys(normalize_number(p) for p in parts))
         except AnswerRuleError as exc:
             raise AnswerRuleError(f"unrecognised SA key {raw_n!r}") from exc
         rt = "numeric_exact" if len(vals) == 1 else "numeric_set"

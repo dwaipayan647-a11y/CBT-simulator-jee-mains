@@ -35,6 +35,12 @@ def grade(rule: dict, response: str | None, marks_correct: float, marks_incorrec
             ok = normalize_number(resp) in rule["values"]
         except AnswerRuleError:
             ok = False
+    elif rt == "numeric_range":
+        try:
+            d = _dec(resp)
+            ok = _dec(rule["min"]) <= d <= _dec(rule["max"])
+        except AnswerRuleError:
+            ok = False
     elif rt == "open_rule":
         if rule.get("condition") != "non_negative_integer":
             raise AnswerRuleError(f"unknown open_rule condition {rule.get('condition')!r}")

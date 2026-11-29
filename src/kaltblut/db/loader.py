@@ -47,5 +47,7 @@ def load_paper(conn: sqlite3.Connection, paper: ParsedPaper, linked: LinkedPaper
                         (qc.lastrowid, o.option_id, o.option_label, o.display_order, o.option_text,
                          json.dumps(o.media_paths), int(o.option_id in correct_ids)))
     except sqlite3.IntegrityError as exc:
-        raise PaperAlreadyIngested(f"paper scope {s} already ingested or violates constraints: {exc}") from exc
+        if "UNIQUE constraint failed: papers." in str(exc):
+            raise PaperAlreadyIngested(f"paper scope {s} is already ingested: {exc}") from exc
+        raise ValueError(f"paper data violates database constraints: {exc}") from exc
     return paper_id

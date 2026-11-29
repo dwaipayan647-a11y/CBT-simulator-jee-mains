@@ -166,3 +166,95 @@ def test_answer_key_row_table_layout(tmp_path):
     doc2.save(str(qp_pdf))
     with pytest.raises(AnswerKeyParseError, match="looks like a Question Paper PDF"):
         parse_answer_key(qp_pdf)
+
+
+def _broken_icon_bytes() -> bytes:
+    """14x16 icon with green hill + blue sky matching Chromium's broken-image placeholder."""
+    pix = pymupdf.Pixmap(pymupdf.csRGB, pymupdf.IRect(0, 0, 14, 16), False)
+    pix.set_rect(pymupdf.IRect(0, 0, 14, 8), (60, 130, 220))   # blue sky
+    pix.set_rect(pymupdf.IRect(0, 8, 14, 16), (40, 170, 60))   # green hill
+    return pix.tobytes("png")
+
+
+def test_split_headers_text_stems_and_bilingual_broken_icon_recovery(tmp_path):
+    """Verifies split Question headers across page breaks, prefixed Section headers,
+    plain-text stems/options, and broken-placeholder recovery from bilingual duplicates."""
+    pdf = tmp_path / "split_and_broken.pdf"
+    doc = pymupdf.open()
+
+    p1 = doc.new_page()
+    p1.insert_text((40, 40), "Question Paper Name : B Tech 23rd Jan 2025 Shift 2")
+    p1.insert_text((40, 60), "Duration : 180\nTotal Marks : 300")
+    p1.insert_text((40, 90), "Section : Chemistry Section A")
+    p1.insert_text((40, 110), "Section Id : 991")
+
+    # Q1: English option 2 has a broken placeholder icon; Hindi duplicate has the real option image
+    p1.insert_text((40, 140), "Question Number : 1 Question Id : 656445427 Question Type : MCQ")
+    p1.insert_image(pymupdf.Rect(40, 150, 160, 170), stream=_png_bytes(50, 15, (20, 20, 20)))
+    p1.insert_text((40, 185), "Options :")
+    p1.insert_text((40, 200), "6564451450.")
+    p1.insert_image(pymupdf.Rect(120, 190, 160, 205), stream=_png_bytes(30, 12, (30, 30, 30)))
+    p1.insert_text((40, 220), "6564451451.")
+    p1.insert_image(pymupdf.Rect(120, 210, 134, 226), stream=_broken_icon_bytes())
+    p1.insert_text((40, 240), "6564451452. Inline option text")
+    p1.insert_text((40, 260), "6564451453.")
+    p1.insert_image(pymupdf.Rect(120, 250, 160, 265), stream=_png_bytes(30, 12, (30, 30, 30)))
+
+    # Hindi repeat of Q1 with intact image on option 6564451451
+    real_opt2 = _png_bytes(45, 14, (10, 80, 10))
+    p1.insert_text((40, 300), "Question Number : 1 Question Id : 656445427 Question Type : MCQ")
+    p1.insert_image(pymupdf.Rect(40, 310, 160, 330), stream=_png_bytes(50, 15, (180, 0, 0)))
+    p1.insert_text((40, 345), "Options :")
+    p1.insert_text((40, 365), "6564451451.")
+    p1.insert_image(pymupdf.Rect(120, 355, 165, 370), stream=real_opt2)
+
+    # Bottom of page 1: Q2 header split across page break!
+    p1.insert_text((40, 760), "Question Number : 2 Question Id : 656445428")
+
+    p2 = doc.new_page()
+    p2.insert_text((40, 40), "Question Type : SA Display Question Number : Yes")
+    p2.insert_text((40, 60), "Correct Marks : 4 Wrong Marks : 1")
+    p2.insert_text((40, 80), "Find the molarity of the given solution.")
+    p2.insert_text((40, 100), "Response Type : Numeric\nPossible Answers :\n1")
+    doc.save(str(pdf))
+
+    media = tmp_path / "media"
+    parsed = parse_question_paper(pdf, media)
+    assert len(parsed.questions) == 2
+    q1, q2 = parsed.questions
+    assert q1.subject == "Chemistry" and q1.section_id == "991"
+    assert len(q1.options) == 4
+    assert (media / q1.options[1].media_paths[0]).read_bytes() == real_opt2
+    assert q1.options[2].option_text == "Inline option text"
+    assert not q1.review_flag
+
+    assert q2.question_number == 2 and q2.question_id == "656445428" and q2.question_type == "SA"
+    assert q2.prompt_text == "Find the molarity of the given solution."
+    assert not q2.review_flag
+
+
+def test_answer_key_as_on_colon_and_zero_question_paper_cleanup(tmp_path):
+    from kaltblut.ingestion.answer_key_parser import parse_answer_key
+
+    # 1. 'As on : 18.04.2025' with colon must not shadow 'Exam Date : 04.04.2025'
+    kpdf = tmp_path / "as_on_colon.pdf"
+    kdoc = pymupdf.open()
+    kp = kdoc.new_page()
+    kp.insert_text((50, 30), "FINAL ANSWER KEYS AS ON : 18.04.2025")
+    kp.insert_text((50, 55), "Exam Date : 04.04.2025   Shift : First")
+    kp.insert_text((40, 85), "Mathematics")
+    kp.insert_text((40, 110), "347577151   347577512")
+    kdoc.save(str(kpdf))
+    shifts = parse_answer_key(kpdf)
+    assert shifts[0].scope.exam_date == "2025-04-04"
+
+    # 2. Paper with valid title/date but 0 questions fails cleanly and leaves no media directory
+    ppdf = tmp_path / "empty_qs.pdf"
+    pdoc = pymupdf.open()
+    pdoc.new_page().insert_text((40, 40), "Question Paper Name : B Tech 4th Apr 2025 Shift 1")
+    pdoc.new_page().insert_text((40, 40), "Mathematics Section A\nJust instructions, no question blocks at all here.")
+    pdoc.save(str(ppdf))
+    media = tmp_path / "media_clean"
+    with pytest.raises(QuestionPaperParseError, match="No valid NTA questions"):
+        parse_question_paper(ppdf, media)
+    assert not media.exists() or not any(media.iterdir())

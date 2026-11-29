@@ -22,7 +22,8 @@ def build_analytics(conn, attempt_id: int, attempt: dict) -> dict:
     questions = {q["pk"]: q for q in repo.get_questions(conn, attempt["paper_id"], include_answers=True)}
     rows = repo.get_telemetry(conn, attempt_id)
     subj = defaultdict(lambda: {"total": 0, "attempted": 0, "correct": 0, "incorrect": 0,
-                                "unattempted": 0, "dropped": 0, "score": 0.0, "max_score": 0.0, "time_seconds": 0.0})
+                                "unattempted": 0, "dropped": 0, "ungraded": 0,
+                                "score": 0.0, "max_score": 0.0, "time_seconds": 0.0})
     table = []
     for t in rows:
         q = questions[t["question_pk"]]
@@ -34,6 +35,8 @@ def build_analytics(conn, attempt_id: int, attempt: dict) -> dict:
         o = t["outcome"]
         if o == "dropped":
             s["dropped"] += 1
+        elif o == "ungraded":
+            s["ungraded"] += 1
         elif o == "unattempted":
             s["unattempted"] += 1
         elif o in ("correct", "incorrect"):
@@ -47,7 +50,7 @@ def build_analytics(conn, attempt_id: int, attempt: dict) -> dict:
                       "correct_answer": _answer_display(q)})
     for s in subj.values():
         s["accuracy_pct"] = round(100 * s["correct"] / s["attempted"], 1) if s["attempted"] else None
-    counts = {k: sum(s[k] for s in subj.values()) for k in ("total", "attempted", "correct", "incorrect", "unattempted", "dropped")}
+    counts = {k: sum(s[k] for s in subj.values()) for k in ("total", "attempted", "correct", "incorrect", "unattempted", "dropped", "ungraded")}
     timed = sorted((r for r in table if r["time_spent_seconds"] > 0), key=lambda r: -r["time_spent_seconds"])
     return {
         "attempt_id": attempt_id, "status": attempt["status"],

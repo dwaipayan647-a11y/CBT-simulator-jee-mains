@@ -134,8 +134,28 @@ def test_analytics_blocked_before_submit_and_abandon(client):
     assert client.post(f"/api/attempts/{aid}/submit").status_code == 409
 
 
-def test_bad_requests(client):
+def test_bad_requests(client, tmp_path):
     assert client.post("/api/attempts", json={"paper_id": 99}).status_code == 400
     assert client.post("/api/attempts", data="x").status_code == 400
     assert client.get("/api/attempts/999").status_code == 404
     assert client.get("/media/../kaltblut.db").status_code == 404
+
+    # Non-finite telemetry floats & non-dict question items return 400 instead of 500
+    aid = start(client)
+    url = f"/api/attempts/{aid}/telemetry"
+    assert client.patch(
+        url, data='{"questions":[{"question_id":"100","visit_count":NaN}]}', content_type="application/json"
+    ).status_code == 400
+    assert client.patch(
+        url, data='{"questions":[{"question_id":"100","visit_count":Infinity}]}', content_type="application/json"
+    ).status_code == 400
+    assert client.patch(url, json={"questions": ["not_an_object"]}).status_code == 400
+
+    # Schema constraint errors other than paper scope uniqueness raise ValueError, not PaperAlreadyIngested
+    conn = connect(tmp_path / "constraint.db")
+    migrate(conn)
+    bad_paper, bad_linked = synthetic()
+    bad_paper.questions[1].question_number = 1  # duplicate question_number=1
+    with pytest.raises(ValueError, match="violates database constraints"):
+        load_paper(conn, bad_paper, bad_linked, "k.pdf")
+    conn.close()

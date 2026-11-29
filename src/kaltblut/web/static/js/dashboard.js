@@ -455,7 +455,7 @@
     pendingDelete = { kind: "paper", id: paperId, cascade: attemptCount > 0 };
     $("deleteModalTitle").textContent = "Delete Question Paper";
     $("deleteModalBody").innerHTML = attemptCount > 0
-      ? `Delete <strong>${esc(paperName)}</strong>? This will permanently delete all 75 questions, extracted images, <strong>and ${attemptCount} associated attempt(s) / analytics</strong>.`
+      ? `Delete <strong>${esc(paperName)}</strong>? This will permanently delete all questions, extracted images, <strong>and ${attemptCount} associated attempt(s) / analytics</strong>.`
       : `Delete <strong>${esc(paperName)}</strong> and its extracted question images? This cannot be undone.`;
     setAlert("deleteAlert", null, "");
     $("deleteConfirm").disabled = false;
@@ -559,6 +559,7 @@
         $("ingestBatchResults").innerHTML = "";
         $("ingestProgressBar").style.width = "0%";
         $("ingestProgressCount").textContent = `0 / ${pdfs.length}`;
+        $("ingestProgressWrap").scrollIntoView({ behavior: "smooth", block: "nearest" });
       } else {
         $("ingestProgressWrap").style.display = "none";
         setAlert("ingestAlert", "info", "Extracting question images and linking against NTA answer key...");

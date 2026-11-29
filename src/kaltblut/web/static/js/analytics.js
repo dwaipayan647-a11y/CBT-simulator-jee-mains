@@ -7,6 +7,14 @@
   let analyticsData = null;
   let questionDetailById = {};
 
+  function esc(str) {
+    return String(str ?? "")
+      .replaceAll("&", "&amp;")
+      .replaceAll("<", "&lt;")
+      .replaceAll(">", "&gt;")
+      .replaceAll('"', "&quot;");
+  }
+
   function fmtTime(sec) {
     const s = Math.round(sec || 0);
     const m = Math.floor(s / 60);
@@ -65,9 +73,9 @@
     }
     el.innerHTML = `<table class="data-table"><tbody>` + rows.slice(0, 8).map((r) => `
       <tr>
-        <td><strong>Q${r.question_number}</strong> <span style="color:var(--muted);">(${r.subject.slice(0, 4)})</span></td>
+        <td><strong>Q${r.question_number}</strong> <span style="color:var(--muted);">(${esc(r.subject.slice(0, 4))})</span></td>
         <td>${pillHtml(r.outcome)}</td>
-        <td style="text-align:right;font-size:12px;">${metricFn(r)}</td>
+        <td style="text-align:right;font-size:12px;">${esc(metricFn(r))}</td>
       </tr>
     `).join("") + `</tbody></table>`;
   }
@@ -94,12 +102,12 @@
       const tr = document.createElement("tr");
       tr.innerHTML = `
         <td><strong>Q${r.question_number}</strong></td>
-        <td>${r.subject}</td>
-        <td>${r.question_type}</td>
+        <td>${esc(r.subject)}</td>
+        <td>${esc(r.question_type)}</td>
         <td>${pillHtml(r.outcome)}</td>
         <td>${r.marks_awarded > 0 ? "+" + r.marks_awarded : r.marks_awarded}</td>
-        <td>${formatUserResp(r)}</td>
-        <td>${r.correct_answer}</td>
+        <td>${esc(formatUserResp(r))}</td>
+        <td>${esc(r.correct_answer)}</td>
         <td>${fmtTime(r.time_spent_seconds)}</td>
         <td>${r.visit_count}</td>
         <td>${r.option_change_count}</td>
@@ -122,6 +130,12 @@
         const inner = document.createElement("div");
         inner.className = "q-preview-inner";
         if (q) {
+          if (q.prompt_text) {
+            const pt = document.createElement("div");
+            pt.className = "stem-text";
+            pt.textContent = q.prompt_text;
+            inner.appendChild(pt);
+          }
           (q.media_urls || []).forEach((u) => {
             const img = document.createElement("img");
             img.src = u;
@@ -137,6 +151,11 @@
               const tag = document.createElement("strong");
               tag.textContent = `(${o.option_label})${o.is_correct ? " ✓" : ""}`;
               row.appendChild(tag);
+              if (o.option_text) {
+                const ot = document.createElement("span");
+                ot.textContent = o.option_text;
+                row.appendChild(ot);
+              }
               (o.media_urls || []).forEach((u) => {
                 const img = document.createElement("img");
                 img.src = u;

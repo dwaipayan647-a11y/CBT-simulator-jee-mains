@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import math
 import re
 from datetime import datetime, timezone
 
@@ -43,7 +44,7 @@ def _require_in_progress(attempt):
 def _clean_item(item: dict, qinfo: dict, conn) -> dict:
     def num(key, kind, default=0):
         v = item.get(key, default)
-        if isinstance(v, bool) or not isinstance(v, (int, float)) or v < 0:
+        if isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v) or v < 0:
             raise AttemptError(f"{key} must be a non-negative number", 400, "invalid_field")
         return kind(v)
 
@@ -81,6 +82,8 @@ def sync_telemetry(conn, attempt_id: int, payload: dict) -> dict:
     pk_map = repo.question_pk_map(conn, attempt["paper_id"])
     cleaned = []
     for it in items:
+        if not isinstance(it, dict):
+            raise AttemptError("each item in questions must be a JSON object", 400, "invalid_field")
         qid = str(it.get("question_id", ""))
         if qid not in pk_map:
             raise AttemptError(f"question_id {qid!r} is not part of this attempt's paper", 400, "unknown_question")

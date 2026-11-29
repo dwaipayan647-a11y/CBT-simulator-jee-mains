@@ -72,8 +72,12 @@ def cleanup_media_files(media_root: str | Path, rel_paths: list[str]) -> int:
     return removed
 
 
-def cleanup_unreferenced_raw_files(conn, raw_root: str | Path) -> int:
-    """Remove PDFs in raw_root that are no longer referenced by any paper in SQLite."""
+def cleanup_unreferenced_raw_files(
+    conn,
+    raw_root: str | Path,
+    candidates: list[str] | None = None,
+) -> int:
+    """Remove candidate PDFs in raw_root that are no longer referenced by any paper in SQLite."""
     root = Path(raw_root).resolve()
     if not root.exists():
         return 0
@@ -82,9 +86,27 @@ def cleanup_unreferenced_raw_files(conn, raw_root: str | Path) -> int:
         for raw in (src, key):
             if raw:
                 referenced.add(Path(raw).resolve())
+    if candidates is not None:
+        targets: list[Path] = []
+        for c in candidates:
+            if not c:
+                continue
+            p = Path(c).resolve()
+            try:
+                p.relative_to(root)
+            except ValueError:
+                p = (root / Path(c).name).resolve()
+                try:
+                    p.relative_to(root)
+                except ValueError:
+                    continue
+            if p.is_file() and p.suffix.lower() == ".pdf" and p not in targets:
+                targets.append(p)
+    else:
+        targets = [p.resolve() for p in root.glob("*.pdf")]
     removed = 0
-    for pdf in root.glob("*.pdf"):
-        if pdf.resolve() not in referenced:
+    for pdf in targets:
+        if pdf not in referenced:
             pdf.unlink(missing_ok=True)
             removed += 1
     return removed
@@ -156,11 +178,12 @@ def build_dashboard(conn, raw_root: str | Path) -> dict:
             att = r["attempted"] or 0
             acc = round(100.0 * (r["correct"] or 0) / att, 1) if att else None
             avg_score = round((r["total_marks"] or 0.0) / r["attempts_count"], 1) if r["attempts_count"] else 0.0
+            max_per = round(r["max_marks"] / r["attempts_count"], 1) if (r["attempts_count"] and r["max_marks"]) else 100.0
             subject_summary.append({
                 "subject": subj,
                 "attempts_count": r["attempts_count"],
                 "avg_score": avg_score,
-                "max_per_paper": 100.0,
+                "max_per_paper": max_per,
                 "accuracy_pct": acc,
                 "correct": r["correct"] or 0,
                 "incorrect": r["incorrect"] or 0,

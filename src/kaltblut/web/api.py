@@ -180,8 +180,10 @@ def ingest_paper():
 def remove_paper(paper_id: int):
     cascade = request.args.get("cascade", "").lower() in ("1", "true", "yes")
     db = _db()
-    if repo.get_paper(db, paper_id) is None:
+    paper_row = repo.get_paper(db, paper_id)
+    if paper_row is None:
         raise svc.AttemptError("paper not found", 404, "not_found")
+    raw_candidates = [paper_row.get("source_pdf", ""), paper_row.get("key_pdf", "")]
     deleted, attempts_count, removable_media = repo.delete_paper(db, paper_id, cascade=cascade)
     if not deleted:
         return jsonify(
@@ -190,7 +192,7 @@ def remove_paper(paper_id: int):
             message=f"Paper has {attempts_count} attempt(s). Confirm cascade deletion to delete both paper and analytics.",
         ), 409
     removed_files = cleanup_media_files(current_app.config["MEDIA_ROOT"], removable_media)
-    removed_raw = cleanup_unreferenced_raw_files(db, current_app.config["RAW_ROOT"])
+    removed_raw = cleanup_unreferenced_raw_files(db, current_app.config["RAW_ROOT"], candidates=raw_candidates)
     return jsonify(
         deleted=True,
         paper_id=paper_id,

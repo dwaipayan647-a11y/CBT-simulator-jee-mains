@@ -23,6 +23,10 @@ log = logging.getLogger(__name__)
 
 _COL_SUBJECT_RE = re.compile(r"^\(?\s*(MATHEMATICS|PHYSICS|CHEMISTRY|APTITUDE(?:\s+TEST)?|PLANNING|DRAWING)\s*\)?$", re.I)
 _ROW_SUBJECT_RE = re.compile(r"\b(Mathematics|Physics|Chemistry|Aptitude(?:\s+Test)?|Planning|Drawing)\b", re.I)
+_LABELED_DATE_RE = re.compile(
+    r"(?:Exam\s*Date|Date\s+of\s+Exam\w*)\s*[:\-]?\s*\b(\d{1,2})[./-](\d{1,2})[./-](\d{4})\b",
+    re.I,
+)
 _DATE_RE = re.compile(
     r"(?:Exam\s*Date|Date(?:\s+of\s+Exam\w*)?)?\s*[:\-]?\s*\b(\d{1,2})[./-](\d{1,2})[./-](\d{4})\b",
     re.I,
@@ -82,7 +86,21 @@ def _canon_shift(tok: str) -> str | None:
 
 
 def _extract_date(text: str, ignore_as_on: bool = True) -> str | None:
-    cleaned = re.sub(r"as\s+on\s+\d{1,2}[./-]\d{1,2}[./-]\d{4}", " ", text, flags=re.I) if ignore_as_on else text
+    cleaned = (
+        re.sub(
+            r"(?:as\s+on|dated)\s*[:\-]?\s*(?:\d{1,2}[./-]\d{1,2}[./-]\d{4}|\d{1,2}(?:st|nd|rd|th)?\s+[A-Za-z]+[,.\s]+\d{4})",
+            " ",
+            text,
+            flags=re.I,
+        )
+        if ignore_as_on
+        else text
+    )
+    m_lbl = _LABELED_DATE_RE.search(cleaned)
+    if m_lbl:
+        d, mth, y = m_lbl.groups()
+        if 1 <= int(mth) <= 12 and 1 <= int(d) <= 31:
+            return f"{int(y):04d}-{int(mth):02d}-{int(d):02d}"
     m = _ISO_DATE_RE.search(cleaned)
     if m:
         y, mth, d = m.groups()
@@ -163,6 +181,12 @@ def _group_into_rows(items: list[tuple[float, float, float, float, str]], y_tol:
     return rows
 
 
+def _answer_is_open(ans: str) -> bool:
+    """True when a key answer visibly continues on the next line ('a,' / 'a &' / 'a and')."""
+    a = ans.rstrip().lower()
+    return a.endswith((",", "&")) or a.endswith(" and") or a.endswith(" or")
+
+
 def _parse_column_cells(cells: list[tuple[float, float, float, float, str]], subject: str, diagnostics: list[str]) -> list[KeyEntry]:
     entries: list[KeyEntry] = []
     rows = _group_into_rows(cells, y_tol=4.0)
@@ -171,6 +195,17 @@ def _parse_column_cells(cells: list[tuple[float, float, float, float, str]], sub
     for row in rows:
         row_text = _norm(" ".join(c[4] for c in row))
         if not row_text or _HEADER_NOISE_RE.search(row_text):
+            continue
+        is_remark_cont = bool(re.match(r"^(\d{6,}\s*)?\(", row_text))
+        is_pair_row = (len(row) >= 2 and bool(_QID_RE.match(row[0][4]))) or (
+            bool(_MERGED_PAIR_RE.match(row_text)) and not is_remark_cont
+        )
+        # Wrapped answer cell: continuation line of a multi-answer key (e.g. "A," / "B" or "A (for all) &" / "B (also ...)")
+        if entries and pending_qid is None and not is_pair_row and (
+            _answer_is_open(entries[-1].raw_answer) or is_remark_cont
+        ):
+            prev = entries[-1]
+            entries[-1] = KeyEntry(prev.question_id, prev.subject, _norm(f"{prev.raw_answer} {row_text}"))
             continue
         if len(row) >= 2 and _QID_RE.match(row[0][4]):
             if pending_qid:
@@ -442,7 +477,11 @@ def _disambiguate_scopes(shifts: list[KeyShift]) -> list[KeyShift]:
 
 
 def parse_answer_key(pdf_path: str | Path) -> list[KeyShift]:
-    doc = pymupdf.open(str(pdf_path))
+    with pymupdf.open(str(pdf_path)) as doc:
+        return _parse_answer_key_doc(doc)
+
+
+def _parse_answer_key_doc(doc: pymupdf.Document) -> list[KeyShift]:
     if len(doc) == 0:
         raise AnswerKeyParseError("Answer Key PDF has 0 pages")
 

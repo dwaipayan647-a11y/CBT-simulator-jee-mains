@@ -290,7 +290,11 @@
     const showAll = $("toggleAllPalette").checked;
     const curSubj = questions[currentIdx].subject;
     const subset = showAll ? questions : questions.filter((q) => q.subject === curSubj);
-    $("paletteSectionTitle").textContent = showAll ? "All Sections (75)" : `${curSubj} (${subset.length})`;
+    $("paletteSectionTitle").textContent = showAll
+      ? `All Sections (${questions.length})`
+      : `${curSubj} (${subset.length})`;
+    const allLbl = $("toggleAllLabel");
+    if (allLbl) allLbl.textContent = `All ${questions.length}`;
 
     // Legend counts reflect the visible scope (section or all), matching NTA section summary
     const counts = { not_visited: 0, not_answered: 0, answered: 0, marked_for_review: 0, answered_and_marked: 0 };
@@ -443,6 +447,12 @@
       h.style.cssText = "font-weight:700;color:var(--nta-navy);margin-bottom:6px;font-size:13px;";
       h.textContent = `Q${q.question_number}. [${q.subject} · ${q.question_type}] (ID: ${q.question_id})`;
       card.appendChild(h);
+      if (q.prompt_text) {
+        const pt = document.createElement("div");
+        pt.className = "stem-text";
+        pt.textContent = q.prompt_text;
+        card.appendChild(pt);
+      }
       (q.media_urls || []).forEach((u) => {
         const img = document.createElement("img");
         img.src = u;
@@ -486,8 +496,12 @@
       t.marked_for_review = true;
       t.status_state = deriveState(t);
       dirtyIds.add(q.question_id);
-      if (currentIdx < questions.length - 1) enterQuestion(currentIdx + 1);
-      else renderAll();
+      if (currentIdx < questions.length - 1) {
+        enterQuestion(currentIdx + 1);
+      } else {
+        draftResponse = t.user_response;
+        renderAll();
+      }
       syncToServer();
     });
 
@@ -556,7 +570,15 @@
       questions.forEach((q) => {
         const local = backup.teleById[q.question_id];
         const srv = teleById[q.question_id];
-        if (local && srv && (local.time_spent_seconds > srv.time_spent_seconds || local.visit_count > srv.visit_count)) {
+        if (!local || !srv) return;
+        const hasMoreActivity =
+          local.time_spent_seconds > srv.time_spent_seconds ||
+          local.visit_count > srv.visit_count ||
+          (local.visit_count >= srv.visit_count && (
+            local.user_response !== srv.user_response ||
+            Boolean(local.marked_for_review) !== Boolean(srv.marked_for_review)
+          ));
+        if (hasMoreActivity) {
           teleById[q.question_id] = { ...srv, ...local };
           dirtyIds.add(q.question_id);
         }
