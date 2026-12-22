@@ -8,6 +8,9 @@
   let pendingDelete = null;
   let ingestRunning = false;
   let ingestCancelled = false;
+  let ingestCompleted = false;
+  let autoCloseTimer = null;
+  let lastFocusedBeforeModal = null;
 
   function esc(str) {
     return String(str ?? "")
@@ -40,16 +43,35 @@
     return `<span class="stat-chip">0 vs prev</span>`;
   }
 
+  function openModalEl(id) {
+    lastFocusedBeforeModal = document.activeElement;
+    const modal = $(id);
+    modal.classList.add("open");
+    modal.setAttribute("aria-hidden", "false");
+    const firstFocus = modal.querySelector("button:not(:disabled), input:not(:disabled), select:not(:disabled), [tabindex='0']");
+    if (firstFocus) firstFocus.focus();
+  }
+
+  function closeModalEl(id) {
+    const modal = $(id);
+    modal.classList.remove("open");
+    modal.setAttribute("aria-hidden", "true");
+    if (lastFocusedBeforeModal && typeof lastFocusedBeforeModal.focus === "function") {
+      lastFocusedBeforeModal.focus();
+      lastFocusedBeforeModal = null;
+    }
+  }
+
   function renderKPIs(o) {
     const cards = [
-      { label: "Papers in Bank", val: o.total_papers, sub: `${o.attempted_papers} attempted` },
-      { label: "Submitted Tests", val: o.submitted_attempts, sub: o.in_progress_attempts ? `${o.in_progress_attempts} in progress` : `${o.total_attempts} total` },
-      { label: "Average Score", val: o.avg_score !== null ? `${o.avg_score}` : "—", sub: o.best_score !== null ? `Best: ${o.best_score} / 300` : "No submitted tests" },
-      { label: "Overall Accuracy", val: o.overall_accuracy_pct !== null ? `${o.overall_accuracy_pct}%` : "—", sub: "Across submitted attempts" },
-      { label: "Practice Time", val: fmtDuration(o.total_practice_seconds), sub: "Submitted sessions" }
+      { label: "Papers in Bank", val: o.total_papers, sub: `${o.attempted_papers} attempted`, accent: "var(--m-accent)" },
+      { label: "Submitted Tests", val: o.submitted_attempts, sub: o.in_progress_attempts ? `${o.in_progress_attempts} in progress` : `${o.total_attempts} total`, accent: "var(--m-success)" },
+      { label: "Average Score", val: o.avg_score !== null ? `${o.avg_score}` : "—", sub: o.best_score !== null ? `Best: ${o.best_score} / 300` : "No submitted tests", accent: "var(--m-purple)" },
+      { label: "Overall Accuracy", val: o.overall_accuracy_pct !== null ? `${o.overall_accuracy_pct}%` : "—", sub: "Across submitted attempts", accent: "var(--m-phys)" },
+      { label: "Practice Time", val: fmtDuration(o.total_practice_seconds), sub: "Submitted sessions", accent: "var(--m-chem)" }
     ];
     $("dashKpis").innerHTML = cards.map((c) => `
-      <div class="kpi-card">
+      <div class="kpi-card" style="--kpi-accent:${c.accent};">
         <div class="kpi-label">${c.label}</div>
         <div class="kpi-val">${c.val}</div>
         <div class="kpi-sub">${c.sub}</div>
@@ -71,7 +93,7 @@
             <span class="subj-name">${s.subject}</span>
             <span class="subj-score">${scoreText}</span>
           </div>
-          <div class="progress-track">
+          <div class="progress-track" role="progressbar" aria-label="${s.subject} average score" aria-valuenow="${Math.round(pct)}" aria-valuemin="0" aria-valuemax="100">
             <div class="progress-fill ${cls[s.subject] || ""}" style="width:${pct}%"></div>
           </div>
           <div class="subj-meta">
@@ -98,7 +120,7 @@
     const filter = $("paperFilter").value;
     const groupBy = $("paperGroupBy").value;
 
-    let list = state.papers.filter((p) => {
+    const list = state.papers.filter((p) => {
       if (q) {
         const hay = `${p.paper_name} ${p.exam_date} ${p.shift} ${p.center_type} ${p.group_label}`.toLowerCase();
         if (!hay.includes(q)) return false;
@@ -134,13 +156,14 @@
       groups = [{ key: "all", label: `All Question Papers (${list.length})`, items: list }];
     }
 
-    container.innerHTML = groups.map((g) => {
+    container.innerHTML = groups.map((g, gi) => {
       const bestScores = g.items.map((p) => p.best_score).filter((v) => v !== null);
       const groupBest = bestScores.length ? Math.max(...bestScores) : null;
+      const bodyId = `paperGroupBody_${gi}`;
       const rowsHtml = g.items.map((p) => {
         const perf = p.submitted_count > 0
-          ? `<strong>Best: ${p.best_score}/${p.total_marks}</strong> <span style="color:var(--muted);">(${p.submitted_count} submitted${p.avg_score !== null ? `, avg ${p.avg_score}` : ""})</span> ${deltaChip(p.score_delta)}`
-          : `<span style="color:var(--muted);">Not attempted yet</span>`;
+          ? `<strong>Best: ${p.best_score}/${p.total_marks}</strong> <span class="txt-muted">(${p.submitted_count} submitted${p.avg_score !== null ? `, avg ${p.avg_score}` : ""})</span> ${deltaChip(p.score_delta)}`
+          : `<span class="txt-muted">Not attempted yet</span>`;
         const resumeBtn = p.in_progress_attempt_id
           ? `<a class="btn btn-blue btn-sm" href="/attempts/${p.in_progress_attempt_id}">Resume #${p.in_progress_attempt_id}</a>`
           : "";
@@ -148,7 +171,7 @@
           <tr>
             <td>
               <strong>${esc(p.paper_name)}</strong>
-              <div style="font-size:12px;color:var(--muted);">${esc(p.exam_date)} &middot; ${esc(p.shift)} Shift &middot; ${esc(p.center_type)}</div>
+              <div class="meta-sub">${esc(p.exam_date)} &middot; ${esc(p.shift)} Shift &middot; ${esc(p.center_type)}</div>
             </td>
             <td>${p.duration_minutes} min &middot; ${p.total_marks} marks</td>
             <td>${perf}</td>
@@ -165,26 +188,28 @@
 
       return `
         <div class="group-card">
-          <div class="group-head">
-            <div class="group-title"><span class="group-chevron">&#9660;</span> ${esc(g.label)}</div>
-            <div class="group-stats">
+          <button class="group-head" type="button" aria-expanded="true" aria-controls="${bodyId}">
+            <span class="group-title"><span class="group-chevron" aria-hidden="true">&#9660;</span> ${esc(g.label)}</span>
+            <span class="group-stats">
               <span class="stat-chip">${g.items.length} paper${g.items.length === 1 ? "" : "s"}</span>
               <span class="stat-chip">${bestScores.length} attempted</span>
               ${groupBest !== null ? `<span class="stat-chip">Best: ${groupBest}</span>` : ""}
+            </span>
+          </button>
+          <div class="group-body" id="${bodyId}">
+            <div class="table-scroll">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>Paper &amp; Shift</th>
+                    <th>Format</th>
+                    <th>Performance</th>
+                    <th>Actions</th>
+                  </tr>
+                </thead>
+                <tbody>${rowsHtml}</tbody>
+              </table>
             </div>
-          </div>
-          <div class="group-body">
-            <table class="data-table">
-              <thead>
-                <tr>
-                  <th>Paper &amp; Shift</th>
-                  <th>Format</th>
-                  <th>Performance</th>
-                  <th>Actions</th>
-                </tr>
-              </thead>
-              <tbody>${rowsHtml}</tbody>
-            </table>
           </div>
         </div>
       `;
@@ -203,12 +228,123 @@
     });
   }
 
+  function showDashTip(e, html) {
+    const tip = $("dashTooltip");
+    tip.innerHTML = html;
+    tip.classList.add("visible");
+    const w = tip.offsetWidth || 160;
+    const h = tip.offsetHeight || 56;
+    const x = Math.min(Math.max(e.clientX, w / 2 + 10), window.innerWidth - w / 2 - 10);
+    const above = e.clientY - h - 16 >= 8;
+    tip.style.left = `${x}px`;
+    tip.style.top = above ? `${e.clientY - 12}px` : `${e.clientY + h + 16}px`;
+  }
+
+  function hideDashTip() {
+    $("dashTooltip").classList.remove("visible");
+  }
+
+  function renderDashScoreTrend() {
+    const wrap = $("dashScoreTrend");
+    const submitted = (state?.attempts || [])
+      .filter((a) => a.status === "submitted" && a.raw_score !== null)
+      .slice()
+      .reverse();
+
+    if (submitted.length < 2) {
+      wrap.innerHTML = "";
+      return;
+    }
+
+    const W = 760;
+    const H = 190;
+    const pad = { top: 20, right: 24, bottom: 32, left: 46 };
+    const cw = W - pad.left - pad.right;
+    const ch = H - pad.top - pad.bottom;
+
+    const scores = submitted.map((a) => a.raw_score);
+    const maxM = Math.max(...submitted.map((a) => a.max_score || 300), ...scores, 10);
+    const minM = Math.min(0, ...scores);
+    const span = Math.max(1, maxM - minM);
+
+    const xAt = (i) => pad.left + (submitted.length === 1 ? cw / 2 : (i / (submitted.length - 1)) * cw);
+    const yAt = (v) => pad.top + ch - ((v - minM) / span) * ch;
+
+    const pts = submitted.map((a, i) => ({ x: xAt(i), y: yAt(a.raw_score), a }));
+    const lineD = pts.map((p, i) => `${i === 0 ? "M" : "L"}${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(" ");
+    const zeroY = yAt(Math.max(minM, 0));
+    const areaD = `${lineD} L${pts[pts.length - 1].x.toFixed(1)},${zeroY.toFixed(1)} L${pts[0].x.toFixed(1)},${zeroY.toFixed(1)} Z`;
+
+    const ticks = 4;
+    let gridHtml = "";
+    for (let t = 0; t <= ticks; t++) {
+      const v = minM + (span * t) / ticks;
+      const y = yAt(v);
+      gridHtml += `
+        <line x1="${pad.left}" y1="${y.toFixed(1)}" x2="${W - pad.right}" y2="${y.toFixed(1)}" stroke="var(--m-chart-grid)" stroke-dasharray="3,3" />
+        <text x="${pad.left - 8}" y="${(y + 4).toFixed(1)}" text-anchor="end" font-size="11" fill="var(--m-muted)">${Math.round(v)}</text>
+      `;
+    }
+
+    const step = Math.max(1, Math.ceil(submitted.length / 8));
+    const xLabels = pts.map((p, i) => (i % step === 0 || i === pts.length - 1)
+      ? `<text x="${p.x.toFixed(1)}" y="${H - 8}" text-anchor="middle" font-size="11" fill="var(--m-muted)">#${p.a.id}</text>`
+      : ""
+    ).join("");
+
+    const dots = pts.map((p, i) => `
+      <circle class="trend-dot" data-idx="${i}" cx="${p.x.toFixed(1)}" cy="${p.y.toFixed(1)}" r="5"
+        fill="var(--m-surface)" stroke="var(--m-accent)" stroke-width="2.5" tabindex="0"
+        role="button" aria-label="Attempt #${p.a.id}: ${p.a.raw_score} out of ${p.a.max_score}" />
+    `).join("");
+
+    const latest = submitted[submitted.length - 1];
+    wrap.innerHTML = `
+      <div class="trend-card">
+        <div class="chart-head">
+          <h2 class="chart-title">Score Progression Across Submitted Tests</h2>
+          <span class="chart-sub">${submitted.length} submitted attempts &middot; Latest: <strong>${latest.raw_score} / ${latest.max_score}</strong></span>
+        </div>
+        <svg class="chart-svg" viewBox="0 0 ${W} ${H}" role="img" aria-label="Line chart showing score progression across ${submitted.length} submitted attempts">
+          <defs>
+            <linearGradient id="trendGrad" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stop-color="var(--m-accent)" stop-opacity="0.26" />
+              <stop offset="100%" stop-color="var(--m-accent)" stop-opacity="0.02" />
+            </linearGradient>
+          </defs>
+          ${gridHtml}
+          <path d="${areaD}" fill="url(#trendGrad)" />
+          <path d="${lineD}" fill="none" stroke="var(--m-accent)" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round" />
+          ${xLabels}
+          ${dots}
+        </svg>
+      </div>
+    `;
+
+    wrap.querySelectorAll(".trend-dot").forEach((dot) => {
+      const a = submitted[Number(dot.dataset.idx)];
+      const tipHtml = `<strong>Attempt #${a.id}</strong><br>${esc(a.paper_name)}<br>Score: <strong>${a.raw_score} / ${a.max_score}</strong>${a.accuracy_pct !== null ? ` (${a.accuracy_pct}% acc)` : ""}`;
+      dot.addEventListener("mouseenter", (e) => showDashTip(e, tipHtml));
+      dot.addEventListener("mousemove", (e) => showDashTip(e, tipHtml));
+      dot.addEventListener("mouseleave", hideDashTip);
+      dot.addEventListener("click", () => { window.location.href = `/attempts/${a.id}/analytics`; });
+      dot.addEventListener("keydown", (e) => {
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          window.location.href = `/attempts/${a.id}/analytics`;
+        }
+      });
+    });
+  }
+
   function renderAnalytics() {
+    renderDashScoreTrend();
+
     const q = $("attemptSearch").value.trim().toLowerCase();
     const statusFilter = $("attemptStatusFilter").value;
     const groupBy = $("attemptGroupBy").value;
 
-    let list = state.attempts.filter((a) => {
+    const list = state.attempts.filter((a) => {
       if (statusFilter !== "all" && a.status !== statusFilter) return false;
       if (q) {
         const hay = `#${a.id} ${a.paper_name} ${a.exam_date} ${a.shift} ${a.status}`.toLowerCase();
@@ -237,12 +373,13 @@
       groups = [{ key: "all", label: `All Attempts (${list.length})`, items: list }];
     }
 
-    container.innerHTML = groups.map((g) => {
+    container.innerHTML = groups.map((g, gi) => {
       const sub = g.items.filter((a) => a.status === "submitted" && a.raw_score !== null);
       const scores = sub.map((a) => a.raw_score);
       const best = scores.length ? Math.max(...scores) : null;
       const avg = scores.length ? Math.round((scores.reduce((x, y) => x + y, 0) / scores.length) * 10) / 10 : null;
       const delta = groupBy === "paper" && sub.length >= 2 ? Math.round((sub[0].raw_score - sub[1].raw_score) * 10) / 10 : null;
+      const bodyId = `attemptGroupBody_${gi}`;
 
       const rowsHtml = g.items.map((a) => {
         const scoreCell = a.raw_score !== null
@@ -250,20 +387,20 @@
           : "—";
         const accCell = a.accuracy_pct !== null ? `${a.accuracy_pct}%` : "—";
         const breakdown = a.status === "submitted"
-          ? `<span style="color:#155724;">+${a.correct_count}</span> / <span style="color:#b91c1c;">-${a.incorrect_count}</span> (${a.attempted_count}/${a.total_questions})`
+          ? `<span class="txt-pos">+${a.correct_count}</span> / <span class="txt-neg">-${a.incorrect_count}</span> (${a.attempted_count}/${a.total_questions})`
           : "—";
         const primaryAction = a.status === "in_progress"
           ? `<a class="btn btn-blue btn-sm" href="/attempts/${a.id}">Resume</a>`
           : a.status === "submitted"
             ? `<a class="btn btn-navy btn-sm" href="/attempts/${a.id}/analytics">View Analytics</a>`
-            : `<span style="font-size:12px;color:var(--muted);">Closed</span>`;
+            : `<span class="meta-sub">Closed</span>`;
 
         return `
           <tr>
             <td><strong>#${a.id}</strong></td>
             ${groupBy !== "paper" ? `<td>${esc(a.paper_name)}</td>` : ""}
             <td>${statusPill(a.status)}</td>
-            <td style="font-size:12px;color:var(--muted);">${esc(a.started_at.slice(0, 19).replace("T", " "))} UTC</td>
+            <td class="meta-sub">${esc(a.started_at.slice(0, 19).replace("T", " "))} UTC</td>
             <td>${scoreCell}</td>
             <td>${accCell}</td>
             <td style="font-size:12px;">${breakdown}</td>
@@ -280,32 +417,34 @@
 
       return `
         <div class="group-card">
-          <div class="group-head">
-            <div class="group-title"><span class="group-chevron">&#9660;</span> ${esc(g.label)}</div>
-            <div class="group-stats">
+          <button class="group-head" type="button" aria-expanded="true" aria-controls="${bodyId}">
+            <span class="group-title"><span class="group-chevron" aria-hidden="true">&#9660;</span> ${esc(g.label)}</span>
+            <span class="group-stats">
               <span class="stat-chip">${g.items.length} attempt${g.items.length === 1 ? "" : "s"}</span>
               ${best !== null ? `<span class="stat-chip">Best: ${best}</span>` : ""}
               ${avg !== null ? `<span class="stat-chip">Avg: ${avg}</span>` : ""}
               ${deltaChip(delta)}
+            </span>
+          </button>
+          <div class="group-body" id="${bodyId}">
+            <div class="table-scroll">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>#</th>
+                    ${groupBy !== "paper" ? "<th>Paper</th>" : ""}
+                    <th>Status</th>
+                    <th>Started</th>
+                    <th>Score</th>
+                    <th>Accuracy</th>
+                    <th>Breakdown</th>
+                    <th>Time</th>
+                    <th>Actions</th>
+                  </tr>
+                </thead>
+                <tbody>${rowsHtml}</tbody>
+              </table>
             </div>
-          </div>
-          <div class="group-body">
-            <table class="data-table">
-              <thead>
-                <tr>
-                  <th>#</th>
-                  ${groupBy !== "paper" ? "<th>Paper</th>" : ""}
-                  <th>Status</th>
-                  <th>Started</th>
-                  <th>Score</th>
-                  <th>Accuracy</th>
-                  <th>Breakdown</th>
-                  <th>Time</th>
-                  <th>Actions</th>
-                </tr>
-              </thead>
-              <tbody>${rowsHtml}</tbody>
-            </table>
           </div>
         </div>
       `;
@@ -319,35 +458,11 @@
 
   function wireGroupToggles(container) {
     container.querySelectorAll(".group-head").forEach((head) => {
-      head.addEventListener("click", () => head.parentElement.classList.toggle("collapsed"));
+      head.addEventListener("click", () => {
+        const collapsed = head.parentElement.classList.toggle("collapsed");
+        head.setAttribute("aria-expanded", String(!collapsed));
+      });
     });
-  }
-
-  function populateStoredKeys() {
-    const sel = $("existingKeySelect");
-    const keys = state.available_keys || [];
-    sel.innerHTML = "";
-    if (!keys.length) {
-      $("keyModeUpload").checked = true;
-      $("keyModeExisting").disabled = true;
-      toggleKeyMode();
-      return;
-    }
-    $("keyModeExisting").disabled = false;
-    keys.forEach((k) => {
-      const opt = document.createElement("option");
-      opt.value = k.filename;
-      opt.textContent = `${k.filename} (${k.shift_count} shifts · ${k.date_range})`;
-      sel.appendChild(opt);
-    });
-    toggleKeyMode();
-  }
-
-  function toggleKeyMode() {
-    const upload = $("keyModeUpload").checked;
-    $("existingKeyWrap").style.display = upload ? "none" : "block";
-    $("uploadKeyWrap").style.display = upload ? "block" : "none";
-    $("keyPdfInput").required = upload;
   }
 
   function getSelectedPaperFiles() {
@@ -360,7 +475,28 @@
     return { pdfs, ignored, isFolder };
   }
 
+  function resetPostIngestButtons() {
+    ingestCompleted = false;
+    $("ingestSubmit").style.display = "";
+    $("ingestReset").style.display = "none";
+    $("ingestCancel").textContent = "Cancel";
+    $("ingestCancel").className = "btn btn-outline";
+  }
+
+  function markIngestFinished() {
+    ingestCompleted = true;
+    $("ingestSubmit").style.display = "none";
+    $("ingestReset").style.display = "";
+    $("ingestCancel").textContent = "Done";
+    $("ingestCancel").className = "btn btn-green";
+  }
+
   function updatePaperSelectionSummary() {
+    if (ingestCompleted) {
+      resetPostIngestButtons();
+      $("ingestProgressWrap").style.display = "none";
+      setAlert("ingestAlert", null, "");
+    }
     const { pdfs, ignored, isFolder } = getSelectedPaperFiles();
     const summaryEl = $("paperSelectionSummary");
     if (!pdfs.length && !ignored) {
@@ -378,7 +514,7 @@
       summaryEl.style.display = "block";
       summaryEl.textContent = `${pdfs.length} PDF file${pdfs.length === 1 ? "" : "s"} ready${folderPart}${ignoredPart}.`;
     }
-    if (!ingestRunning) {
+    if (!ingestRunning && !ingestCompleted) {
       $("ingestSubmit").textContent = pdfs.length > 1
         ? `Parse & Ingest ${pdfs.length} Papers`
         : "Parse & Ingest Paper";
@@ -396,15 +532,11 @@
 
   function setIngestControlsDisabled(disabled) {
     [
-      "paperModeFiles", "paperModeFolder", "paperPdfInput", "paperFolderInput",
-      "keyModeExisting", "keyModeUpload", "existingKeySelect", "keyPdfInput", "ingestSubmit"
+      "paperModeFiles", "paperModeFolder", "paperPdfInput", "paperFolderInput", "ingestSubmit"
     ].forEach((id) => {
       const el = $(id);
       if (el) el.disabled = disabled;
     });
-    if (!disabled && !(state?.available_keys?.length)) {
-      $("keyModeExisting").disabled = true;
-    }
   }
 
   function appendBatchRow(kind, filename, detail) {
@@ -421,24 +553,30 @@
     const el = $(id);
     if (!msg) { el.className = "alert-box"; el.textContent = ""; return; }
     el.className = `alert-box show alert-${type}`;
+    el.setAttribute("role", type === "error" ? "alert" : "status");
     el.textContent = msg;
   }
 
-  function openIngestModal() {
+  function resetIngestForm() {
+    if (autoCloseTimer) { clearTimeout(autoCloseTimer); autoCloseTimer = null; }
     ingestRunning = false;
     ingestCancelled = false;
     $("ingestForm").reset();
     $("paperModeFiles").checked = true;
+    resetPostIngestButtons();
     togglePaperMode();
-    populateStoredKeys();
     setIngestControlsDisabled(false);
     setAlert("ingestAlert", null, "");
     $("ingestProgressWrap").style.display = "none";
     $("ingestBatchResults").innerHTML = "";
     $("ingestProgressBar").style.width = "0%";
-    $("ingestCancel").textContent = "Cancel";
+    $("ingestProgressCount").textContent = "";
     $("ingestSubmit").textContent = "Parse & Ingest Paper";
-    $("ingestModal").classList.add("open");
+  }
+
+  function openIngestModal() {
+    resetIngestForm();
+    openModalEl("ingestModal");
   }
 
   function openInstructionsModal(paperId, paperName, duration) {
@@ -448,7 +586,7 @@
     $("instAgree").checked = false;
     $("instProceed").disabled = true;
     $("instProceed").textContent = "Proceed to Test";
-    $("instModal").classList.add("open");
+    openModalEl("instModal");
   }
 
   function openDeletePaperModal(paperId, paperName, attemptCount) {
@@ -460,7 +598,7 @@
     setAlert("deleteAlert", null, "");
     $("deleteConfirm").disabled = false;
     $("deleteConfirm").textContent = attemptCount > 0 ? `Delete Paper & ${attemptCount} Attempt(s)` : "Delete Paper";
-    $("deleteModal").classList.add("open");
+    openModalEl("deleteModal");
   }
 
   function openDeleteAttemptModal(attemptId, paperName) {
@@ -470,15 +608,21 @@
     setAlert("deleteAlert", null, "");
     $("deleteConfirm").disabled = false;
     $("deleteConfirm").textContent = "Delete Analytics";
-    $("deleteModal").classList.add("open");
+    openModalEl("deleteModal");
   }
 
-  function switchTab(tab) {
+  function switchTab(tab, focusTab = false) {
     activeTab = tab;
     window.location.hash = tab;
-    document.querySelectorAll(".dash-tab").forEach((b) => b.classList.toggle("active", b.dataset.tab === tab));
-    $("panelPapers").style.display = tab === "papers" ? "block" : "none";
-    $("panelAnalytics").style.display = tab === "analytics" ? "block" : "none";
+    document.querySelectorAll(".dash-tab").forEach((b) => {
+      const isSelected = b.dataset.tab === tab;
+      b.classList.toggle("active", isSelected);
+      b.setAttribute("aria-selected", String(isSelected));
+      b.setAttribute("tabindex", isSelected ? "0" : "-1");
+      if (isSelected && focusTab) b.focus();
+    });
+    $("panelPapers").hidden = tab !== "papers";
+    $("panelAnalytics").hidden = tab !== "analytics";
   }
 
   async function loadDashboard() {
@@ -489,12 +633,25 @@
     renderSubjects(state.subject_summary);
     renderPapers();
     renderAnalytics();
-    populateStoredKeys();
   }
 
   function bindEvents() {
-    document.querySelectorAll(".dash-tab").forEach((b) => {
+    const tabs = Array.from(document.querySelectorAll(".dash-tab"));
+    tabs.forEach((b, idx) => {
       b.addEventListener("click", () => switchTab(b.dataset.tab));
+      b.addEventListener("keydown", (e) => {
+        if (e.key === "ArrowRight" || e.key === "ArrowLeft") {
+          e.preventDefault();
+          const next = tabs[(idx + (e.key === "ArrowRight" ? 1 : -1) + tabs.length) % tabs.length];
+          switchTab(next.dataset.tab, true);
+        } else if (e.key === "Home") {
+          e.preventDefault();
+          switchTab(tabs[0].dataset.tab, true);
+        } else if (e.key === "End") {
+          e.preventDefault();
+          switchTab(tabs[tabs.length - 1].dataset.tab, true);
+        }
+      });
     });
 
     ["paperSearch", "paperGroupBy", "paperFilter"].forEach((id) => {
@@ -506,43 +663,34 @@
       $(id).addEventListener("change", renderAnalytics);
     });
 
-    // Ingest modal
+    // Ingest modal (single trigger in top-right)
     $("btnOpenIngest").addEventListener("click", openIngestModal);
-    $("btnAddPaperInline").addEventListener("click", openIngestModal);
     const closeIngest = () => {
+      if (autoCloseTimer) { clearTimeout(autoCloseTimer); autoCloseTimer = null; }
       if (ingestRunning) {
         ingestCancelled = true;
         $("ingestProgressText").textContent = "Stopping after current paper...";
         return;
       }
-      $("ingestModal").classList.remove("open");
+      closeModalEl("ingestModal");
     };
     $("ingestClose").addEventListener("click", closeIngest);
     $("ingestCancel").addEventListener("click", closeIngest);
+    $("ingestReset").addEventListener("click", () => {
+      resetIngestForm();
+      $("paperPdfInput").focus();
+    });
     $("paperModeFiles").addEventListener("change", togglePaperMode);
     $("paperModeFolder").addEventListener("change", togglePaperMode);
     $("paperPdfInput").addEventListener("change", updatePaperSelectionSummary);
     $("paperFolderInput").addEventListener("change", updatePaperSelectionSummary);
-    $("keyModeExisting").addEventListener("change", toggleKeyMode);
-    $("keyModeUpload").addEventListener("change", toggleKeyMode);
 
     $("ingestForm").addEventListener("submit", async (e) => {
       e.preventDefault();
+      if (ingestRunning || ingestCompleted) return;
       const { pdfs } = getSelectedPaperFiles();
       if (!pdfs.length) {
         setAlert("ingestAlert", "error", "Please select at least one Question Paper PDF.");
-        return;
-      }
-
-      const uploadKey = $("keyModeUpload").checked;
-      const keyFile = uploadKey ? $("keyPdfInput").files[0] : null;
-      let resolvedExistingKey = uploadKey ? null : $("existingKeySelect").value;
-      if (uploadKey && !keyFile) {
-        setAlert("ingestAlert", "error", "Please select an Answer Key PDF.");
-        return;
-      }
-      if (!uploadKey && !resolvedExistingKey) {
-        setAlert("ingestAlert", "error", "Please select a stored Answer Key or upload a new one.");
         return;
       }
 
@@ -550,7 +698,6 @@
       ingestRunning = true;
       ingestCancelled = false;
       setIngestControlsDisabled(true);
-      $("ingestSubmit").textContent = isBatch ? `Ingesting 0 / ${pdfs.length}...` : "Parsing & Linking...";
       $("ingestCancel").textContent = isBatch ? "Stop" : "Cancel";
 
       if (isBatch) {
@@ -558,56 +705,39 @@
         $("ingestProgressWrap").style.display = "block";
         $("ingestBatchResults").innerHTML = "";
         $("ingestProgressBar").style.width = "0%";
-        $("ingestProgressCount").textContent = `0 / ${pdfs.length}`;
         $("ingestProgressWrap").scrollIntoView({ behavior: "smooth", block: "nearest" });
       } else {
+        $("ingestSubmit").textContent = "Parsing & Ingesting...";
         $("ingestProgressWrap").style.display = "none";
-        setAlert("ingestAlert", "info", "Extracting question images and linking against NTA answer key...");
+        setAlert("ingestAlert", "info", "Parsing question paper, rendering images, and extracting answer key...");
       }
 
       let loaded = 0;
       let skipped = 0;
       let failed = 0;
-      let abortedByBadKey = false;
+      let processed = 0;
       let singleSuccessMsg = "";
 
       for (let i = 0; i < pdfs.length; i++) {
         if (ingestCancelled) break;
         const paperFile = pdfs[i];
         const displayName = paperFile.webkitRelativePath || paperFile.name;
+        const currentNum = i + 1;
 
         if (isBatch) {
-          $("ingestSubmit").textContent = `Ingesting ${i + 1} / ${pdfs.length}...`;
+          $("ingestSubmit").textContent = `Ingesting ${currentNum} / ${pdfs.length}...`;
           $("ingestProgressText").textContent = `Processing ${paperFile.name}...`;
-          $("ingestProgressCount").textContent = `${i} / ${pdfs.length}`;
-        }
-
-        // Skip if the selected answer key PDF itself is inside the chosen folder
-        if (isBatch && (
-          (keyFile && paperFile.name === keyFile.name && paperFile.size === keyFile.size) ||
-          (!uploadKey && resolvedExistingKey && paperFile.name === resolvedExistingKey)
-        )) {
-          skipped++;
-          appendBatchRow("skip", displayName, "Skipped (selected answer key)");
-          $("ingestProgressBar").style.width = `${Math.round(((i + 1) / pdfs.length) * 100)}%`;
-          $("ingestProgressCount").textContent = `${i + 1} / ${pdfs.length}`;
-          continue;
+          $("ingestProgressCount").textContent = `${currentNum} / ${pdfs.length}`;
         }
 
         const fd = new FormData();
         fd.append("paper_pdf", paperFile);
-        if (resolvedExistingKey) {
-          fd.append("existing_key", resolvedExistingKey);
-        } else {
-          fd.append("key_pdf", keyFile);
-        }
 
         try {
           const res = await fetch("/api/papers/ingest", { method: "POST", body: fd });
           const data = await res.json().catch(() => ({}));
           if (res.ok) {
             loaded++;
-            if (data.key_filename) resolvedExistingKey = data.key_filename;
             const diagCount = (data.paper_diagnostics?.length || 0) + (data.link_diagnostics?.length || 0);
             const detail = `${data.paper.paper_name} (${data.question_count} Qs${diagCount ? `, ${diagCount} flags` : ""})`;
             if (isBatch) {
@@ -624,13 +754,6 @@
             } else {
               setAlert("ingestAlert", "error", data.message || "Paper already exists.");
             }
-          } else if (data.error === "invalid_answer_key") {
-            failed++;
-            abortedByBadKey = true;
-            const msg = data.message || "Invalid Answer Key PDF.";
-            if (isBatch) appendBatchRow("err", displayName, msg);
-            setAlert("ingestAlert", "error", `Answer Key error: ${msg}`);
-            break;
           } else {
             failed++;
             const msg = data.message || "Ingestion failed.";
@@ -649,16 +772,15 @@
           }
         }
 
+        processed = currentNum;
         if (isBatch) {
-          $("ingestProgressBar").style.width = `${Math.round(((i + 1) / pdfs.length) * 100)}%`;
-          $("ingestProgressCount").textContent = `${i + 1} / ${pdfs.length}`;
+          $("ingestProgressBar").style.width = `${Math.round((processed / pdfs.length) * 100)}%`;
+          $("ingestProgressCount").textContent = `${processed} / ${pdfs.length}`;
         }
       }
 
       ingestRunning = false;
       setIngestControlsDisabled(false);
-      $("ingestCancel").textContent = "Close";
-      updatePaperSelectionSummary();
 
       if (loaded > 0) {
         await loadDashboard();
@@ -666,28 +788,33 @@
 
       if (!isBatch) {
         if (loaded === 1) {
+          markIngestFinished();
           setAlert("ingestAlert", "success", singleSuccessMsg);
-          setTimeout(() => $("ingestModal").classList.remove("open"), 1100);
+          autoCloseTimer = setTimeout(() => {
+            autoCloseTimer = null;
+            if ($("ingestModal").classList.contains("open")) closeModalEl("ingestModal");
+          }, 1200);
         } else {
           $("ingestCancel").textContent = "Cancel";
+          $("ingestSubmit").textContent = "Parse & Ingest Paper";
         }
         return;
       }
 
-      const doneLabel = ingestCancelled ? "Stopped" : abortedByBadKey ? "Aborted" : "Completed";
+      markIngestFinished();
+      const doneLabel = ingestCancelled ? "Stopped" : "Completed";
       $("ingestProgressText").textContent = `${doneLabel}: ${loaded} loaded, ${skipped} skipped, ${failed} failed`;
-      if (!abortedByBadKey) {
-        const alertType = failed === 0 && loaded > 0 ? "success" : loaded === 0 && failed > 0 ? "error" : "info";
-        const parts = [`${loaded} loaded`];
-        if (skipped) parts.push(`${skipped} skipped`);
-        if (failed) parts.push(`${failed} failed`);
-        if (ingestCancelled) parts.push("stopped early");
-        setAlert("ingestAlert", alertType, `Batch finished: ${parts.join(", ")}.`);
-      }
+      $("ingestProgressCount").textContent = `${processed} / ${pdfs.length}`;
+      const alertType = failed === 0 && loaded > 0 ? "success" : loaded === 0 && failed > 0 ? "error" : "info";
+      const parts = [`${loaded} loaded`];
+      if (skipped) parts.push(`${skipped} skipped`);
+      if (failed) parts.push(`${failed} failed`);
+      if (ingestCancelled) parts.push("stopped early");
+      setAlert("ingestAlert", alertType, `Batch finished: ${parts.join(", ")}.`);
     });
 
     // Delete modal
-    const closeDel = () => $("deleteModal").classList.remove("open");
+    const closeDel = () => closeModalEl("deleteModal");
     $("deleteClose").addEventListener("click", closeDel);
     $("deleteCancel").addEventListener("click", closeDel);
     $("deleteConfirm").addEventListener("click", async () => {
@@ -708,7 +835,7 @@
     });
 
     // NTA Instructions modal
-    const closeInst = () => $("instModal").classList.remove("open");
+    const closeInst = () => closeModalEl("instModal");
     $("instClose").addEventListener("click", closeInst);
     $("instCancel").addEventListener("click", closeInst);
     $("instAgree").addEventListener("change", () => { $("instProceed").disabled = !$("instAgree").checked; });
@@ -728,6 +855,15 @@
       }
       const data = await res.json();
       window.location.href = `/attempts/${data.attempt_id}`;
+    });
+
+    // Close modals on Escape key & hide tooltip on scroll
+    window.addEventListener("scroll", hideDashTip, { passive: true });
+    document.addEventListener("keydown", (e) => {
+      if (e.key !== "Escape") return;
+      if ($("ingestModal").classList.contains("open")) closeIngest();
+      else if ($("deleteModal").classList.contains("open")) closeDel();
+      else if ($("instModal").classList.contains("open")) closeInst();
     });
   }
 

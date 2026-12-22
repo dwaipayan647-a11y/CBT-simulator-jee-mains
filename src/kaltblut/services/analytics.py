@@ -13,7 +13,10 @@ HIGH_REVISION_VISITS = 3
 def _answer_display(q: dict) -> str:
     rule = q["answer_rule"]
     if rule["rule_type"] in ("single_option", "multi_option"):
-        labels = [f"{o['option_label']} ({o['option_id']})" for o in q["options"] if o["option_id"] in rule["option_ids"]]
+        labels = [
+            o["option_label"] if o["option_label"] == o["option_id"] else f"{o['option_label']} ({o['option_id']})"
+            for o in q["options"] if o["option_id"] in rule["option_ids"]
+        ]
         return " or ".join(labels)
     return rule["raw_key_value"]
 

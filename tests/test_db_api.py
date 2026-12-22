@@ -134,6 +134,18 @@ def test_analytics_blocked_before_submit_and_abandon(client):
     assert client.post(f"/api/attempts/{aid}/submit").status_code == 409
 
 
+def test_resume_timer_uses_tracked_elapsed_seconds(client):
+    aid = start(client)
+    client.patch(f"/api/attempts/{aid}/telemetry", json={"elapsed_seconds": 1200, "questions": []})
+    resumed = client.get(f"/api/attempts/{aid}").get_json()
+    assert resumed["remaining_seconds"] == 180 * 60 - 1200
+    # Exceeding duration + grace triggers time_expired 409
+    expired = client.patch(f"/api/attempts/{aid}/telemetry", json={"elapsed_seconds": 180 * 60 + 60, "questions": []})
+    assert expired.status_code == 409 and expired.get_json()["error"] == "time_expired"
+    sub = client.post(f"/api/attempts/{aid}/submit").get_json()
+    assert sub["elapsed_seconds"] == 1200
+
+
 def test_bad_requests(client, tmp_path):
     assert client.post("/api/attempts", json={"paper_id": 99}).status_code == 400
     assert client.post("/api/attempts", data="x").status_code == 400

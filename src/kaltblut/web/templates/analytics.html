@@ -4,9 +4,23 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Analytics — {{ paper.paper_name }}</title>
+  <script>
+    (function () {
+      try {
+        var t = localStorage.getItem("kaltblut_theme");
+        if (t !== "light" && t !== "dark") {
+          t = window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+        }
+        document.documentElement.dataset.theme = t;
+      } catch (_) {}
+    })();
+  </script>
   <link rel="stylesheet" href="{{ url_for('static', filename='css/cbt.css') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/modern.css') }}">
 </head>
-<body data-attempt-id="{{ attempt.id }}">
+<body class="modern-ui" data-attempt-id="{{ attempt.id }}">
+  <a class="skip-link" href="#analyticsRoot">Skip to analytics</a>
+
   <header class="topbar">
     <div class="brand">
       <span class="brand-badge">NTA CBT</span>
@@ -16,35 +30,73 @@
       </div>
     </div>
     <div class="dash-header-actions">
+      <button class="theme-toggle" id="themeToggle" type="button" aria-pressed="false" aria-label="Switch theme">Theme</button>
       <button class="btn btn-danger-outline" id="btnDeleteAttempt" type="button">Delete Analytics</button>
       <a class="btn btn-outline" href="{{ url_for('views.index') }}">&larr; Back to Dashboard</a>
     </div>
   </header>
 
   <main class="container" id="analyticsRoot">
-    <section class="kpi-grid" id="kpiGrid"></section>
+    <section class="kpi-grid" id="kpiGrid" aria-label="Attempt key metrics"></section>
+
+    <!-- Visual Charts -->
+    <section class="charts-grid" id="chartsSection" aria-label="Performance charts">
+      <article class="chart-card chart-span-4">
+        <div class="chart-head">
+          <h2 class="chart-title">Response Breakdown</h2>
+          <span class="chart-sub" id="chartDonutSub"></span>
+        </div>
+        <div class="chart-body" id="chartOutcomeDonut"></div>
+      </article>
+
+      <article class="chart-card chart-span-4">
+        <div class="chart-head">
+          <h2 class="chart-title">Subject Scores</h2>
+          <span class="chart-sub">Earned vs Max</span>
+        </div>
+        <div class="chart-body" id="chartSubjectScore"></div>
+      </article>
+
+      <article class="chart-card chart-span-4">
+        <div class="chart-head">
+          <h2 class="chart-title">Time by Subject</h2>
+          <span class="chart-sub" id="chartTimeSub"></span>
+        </div>
+        <div class="chart-body" id="chartSubjectTime"></div>
+      </article>
+
+      <article class="chart-card chart-span-12">
+        <div class="chart-head">
+          <h2 class="chart-title">Time &amp; Outcome per Question</h2>
+          <span class="chart-sub" id="chartTimelineSub">Click any bar to inspect question below</span>
+        </div>
+        <div class="chart-body" id="chartQuestionTimeline"></div>
+      </article>
+    </section>
 
     <section class="card">
       <h2>Subject-Wise Breakdown</h2>
-      <table class="data-table" id="subjectTable">
-        <thead>
-          <tr>
-            <th>Subject</th>
-            <th>Score</th>
-            <th>Accuracy</th>
-            <th>Attempted</th>
-            <th>Correct</th>
-            <th>Incorrect</th>
-            <th>Unattempted</th>
-            <th>Dropped</th>
-            <th>Time Spent</th>
-          </tr>
-        </thead>
-        <tbody></tbody>
-      </table>
+      <div class="table-scroll">
+        <table class="data-table" id="subjectTable">
+          <thead>
+            <tr>
+              <th>Subject</th>
+              <th>Score</th>
+              <th>Accuracy</th>
+              <th>Attempted</th>
+              <th>Correct</th>
+              <th>Incorrect</th>
+              <th>Unattempted</th>
+              <th>Dropped</th>
+              <th>Time Spent</th>
+            </tr>
+          </thead>
+          <tbody></tbody>
+        </table>
+      </div>
     </section>
 
-    <section class="highlights-grid">
+    <section class="highlights-grid" aria-label="Attempt highlights">
       <div class="card">
         <h3>Highest Time Spent</h3>
         <div id="hlTime"></div>
@@ -53,16 +105,12 @@
         <h3>High Revision (Visits / Changes &ge; 3)</h3>
         <div id="hlRevision"></div>
       </div>
-      <div class="card">
-        <h3>Wrong Answers</h3>
-        <div id="hlWrong"></div>
-      </div>
     </section>
 
     <section class="card">
       <h2>Question-by-Question Telemetry &amp; Answer Key</h2>
       <div class="filter-bar">
-        <label>Subject:
+        <label for="filterSubject">Subject:
           <select id="filterSubject">
             <option value="ALL">All Subjects</option>
             <option value="Mathematics">Mathematics</option>
@@ -70,7 +118,7 @@
             <option value="Chemistry">Chemistry</option>
           </select>
         </label>
-        <label>Outcome:
+        <label for="filterOutcome">Outcome:
           <select id="filterOutcome">
             <option value="ALL">All Outcomes</option>
             <option value="correct">Correct</option>
@@ -81,27 +129,32 @@
           </select>
         </label>
       </div>
-      <table class="data-table" id="questionsTable">
-        <thead>
-          <tr>
-            <th>Q#</th>
-            <th>Subject</th>
-            <th>Type</th>
-            <th>Outcome</th>
-            <th>Marks</th>
-            <th>Your Answer</th>
-            <th>Correct Answer</th>
-            <th>Time</th>
-            <th>Visits</th>
-            <th>Changes</th>
-            <th>Inspect</th>
-          </tr>
-        </thead>
-        <tbody></tbody>
-      </table>
+      <div class="table-scroll">
+        <table class="data-table" id="questionsTable">
+          <thead>
+            <tr>
+              <th>Q#</th>
+              <th>Subject</th>
+              <th>Type</th>
+              <th>Outcome</th>
+              <th>Marks</th>
+              <th>Your Answer</th>
+              <th>Correct Answer</th>
+              <th>Time</th>
+              <th>Visits</th>
+              <th>Changes</th>
+              <th>Inspect</th>
+            </tr>
+          </thead>
+          <tbody></tbody>
+        </table>
+      </div>
     </section>
   </main>
 
+  <div class="chart-tooltip" id="chartTooltip" role="tooltip"></div>
+
+  <script src="{{ url_for('static', filename='js/theme.js') }}"></script>
   <script src="{{ url_for('static', filename='js/analytics.js') }}"></script>
 </body>
 </html>

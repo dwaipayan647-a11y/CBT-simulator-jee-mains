@@ -36,13 +36,13 @@ def build_rule(raw: str, question_type: str, option_ids: list[str]) -> dict:
     raw_n = re.sub(r"\s+", " ", raw).strip()
     base = {"raw_key_value": raw_n}
     low = raw_n.lower()
-    if low in ("dropped", "drop"):
+    if low in ("dropped", "drop", "bonus"):
         return {"rule_type": "dropped", "award_policy": "all_candidates", **base}
     if question_type == "MCQ":
         mcq_raw = re.sub(r"\([^)]*\)", " ", raw_n)  # drop remarks like "(for all medium)", "(also for Hindi)"
-        toks = [t.strip() for t in re.split(r"(?:,|\bor\b|\band\b|&|/|\s)+", mcq_raw, flags=re.I) if t.strip()]
-        if not toks or not all(t.isdigit() for t in toks):
-            raise AnswerRuleError(f"MCQ key {raw_n!r} is not a list of option ids")
+        toks = [t.strip().upper() for t in re.split(r"(?:,|\bor\b|\band\b|&|/|\s)+", mcq_raw, flags=re.I) if t.strip()]
+        if not toks or not all(len(t) == 1 and t.isalpha() for t in toks):
+            raise AnswerRuleError(f"MCQ key {raw_n!r} is not a list of option letters")
         missing = [t for t in toks if t not in option_ids]
         if missing:
             raise AnswerRuleError(f"MCQ key option id(s) {missing} not among question options {option_ids}")
@@ -53,7 +53,11 @@ def build_rule(raw: str, question_type: str, option_ids: list[str]) -> dict:
         sa_raw = re.sub(r"\([^)]*\)", " ", raw_n).strip()
         if re.sub(r"[\s-]", "", sa_raw.lower()) == "anynonnegativeinteger":
             return {"rule_type": "open_rule", "condition": "non_negative_integer", **base}
-        m_rng = re.match(r"^([+-]?\d+(?:\.\d+)?)\s+to\s+([+-]?\d+(?:\.\d+)?)$", sa_raw, flags=re.I)
+        m_rng = re.match(
+            r"^\[?\s*([+-]?\d+(?:\.\d+)?)\s*(?:to|–|—|-)\s*([+-]?\d+(?:\.\d+)?)\s*\]?$",
+            sa_raw,
+            flags=re.I,
+        )
         if m_rng:
             lo_d, hi_d = _dec(m_rng.group(1)), _dec(m_rng.group(2))
             if lo_d > hi_d:

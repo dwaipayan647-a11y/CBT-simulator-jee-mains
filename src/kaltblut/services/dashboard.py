@@ -6,46 +6,8 @@ from collections import defaultdict
 from pathlib import Path
 
 from ..db import repository as repo
-from ..ingestion.answer_key_parser import AnswerKeyParseError, parse_answer_key
 
 log = logging.getLogger(__name__)
-
-
-def discover_answer_keys(conn, raw_root: str | Path) -> list[dict]:
-    """List valid NTA answer key PDFs available in raw_root or referenced by papers."""
-    raw_dir = Path(raw_root)
-    candidates: dict[Path, None] = {}
-    if raw_dir.exists():
-        for p in sorted(raw_dir.glob("*.pdf")):
-            candidates[p.resolve()] = None
-    for row in conn.execute("SELECT DISTINCT key_pdf FROM papers"):
-        p = Path(row[0])
-        if p.exists():
-            candidates[p.resolve()] = None
-
-    keys = []
-    for path in candidates:
-        try:
-            shifts = parse_answer_key(path)
-        except AnswerKeyParseError:
-            continue  # expected: question-paper PDFs in the same folder are not answer keys
-        except Exception:
-            log.exception("unexpected error while probing %s as an answer key", path)
-            continue
-        if not shifts:
-            continue
-        years = sorted({s.scope.exam_year for s in shifts})
-        sessions = sorted({s.scope.session for s in shifts})
-        dates = sorted({s.scope.exam_date for s in shifts})
-        keys.append({
-            "filename": path.name,
-            "path": str(path),
-            "shift_count": len(shifts),
-            "years": years,
-            "sessions": sessions,
-            "date_range": f"{dates[0]} to {dates[-1]}" if len(dates) > 1 else dates[0],
-        })
-    return keys
 
 
 def cleanup_media_files(media_root: str | Path, rel_paths: list[str]) -> int:
@@ -247,5 +209,4 @@ def build_dashboard(conn, raw_root: str | Path) -> dict:
         "paper_groups": paper_groups,
         "attempts": attempts,
         "analytics_by_paper": analytics_by_paper,
-        "available_keys": discover_answer_keys(conn, raw_root),
     }

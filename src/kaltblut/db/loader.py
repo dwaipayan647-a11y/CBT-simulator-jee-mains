@@ -13,7 +13,8 @@ class PaperAlreadyIngested(RuntimeError):
     pass
 
 
-def load_paper(conn: sqlite3.Connection, paper: ParsedPaper, linked: LinkedPaper, key_pdf: str) -> int:
+def load_paper(conn: sqlite3.Connection, paper: ParsedPaper, linked: LinkedPaper, key_pdf: str | None = None) -> int:
+    key_pdf = key_pdf or paper.source_pdf  # answer key is embedded in the paper PDF
     s = linked.scope
     if paper.duration_minutes is None or paper.total_marks is None:
         raise ValueError("paper is missing duration/total marks; refusing to invent them")

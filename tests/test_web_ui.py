@@ -27,12 +27,14 @@ def test_home_exam_and_analytics_html_flow(client):
 
     aid = client.post("/api/attempts", json={"paper_id": 1}).get_json()["attempt_id"]
 
-    # Exam page renders NTA CBT controls
+    # Exam page renders strict NTA CBT controls (no modern dashboard theme override)
     exam = client.get(f"/attempts/{aid}")
     assert exam.status_code == 200
     for token in (b"Save &amp; Next", b"Save &amp; Mark For Review", b"Clear Response",
                   b"Mark For Review &amp; Next", b"Remaining Time", b"Question Paper"):
         assert token in exam.data
+    assert b"modern.css" not in exam.data
+    assert b"themeToggle" not in exam.data
 
     # Analytics page redirects back to exam while in progress
     pre_analytics = client.get(f"/attempts/{aid}/analytics")
@@ -61,3 +63,6 @@ def test_home_exam_and_analytics_html_flow(client):
     assert analytics.status_code == 200
     assert b"Post-Test Telemetry" in analytics.data
     assert b"Subject-Wise Breakdown" in analytics.data
+    assert b"themeToggle" in analytics.data
+    assert b"chartOutcomeDonut" in analytics.data
+    assert b"chartQuestionTimeline" in analytics.data

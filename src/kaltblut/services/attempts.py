@@ -28,9 +28,8 @@ def derive_state(visit_count: int, response: str | None, marked: bool) -> str:
     return "not_answered" if visit_count > 0 else "not_visited"
 
 
-def remaining_seconds(attempt: dict, duration_minutes: int, now: datetime | None = None) -> int:
-    now = now or datetime.now(timezone.utc)
-    used = (now - repo.parse_iso(attempt["started_at"])).total_seconds()
+def remaining_seconds(attempt: dict, duration_minutes: int) -> int:
+    used = attempt.get("elapsed_seconds") or 0
     return max(0, int(duration_minutes * 60 - used))
 
 
@@ -73,9 +72,13 @@ def sync_telemetry(conn, attempt_id: int, payload: dict) -> dict:
     attempt = repo.get_attempt(conn, attempt_id)
     _require_in_progress(attempt)
     paper = repo.get_paper(conn, attempt["paper_id"])
-    used = (datetime.now(timezone.utc) - repo.parse_iso(attempt["started_at"])).total_seconds()
-    if used > paper["duration_minutes"] * 60 + GRACE_SECONDS:
+    elapsed = payload.get("elapsed_seconds", attempt["elapsed_seconds"])
+    cur_q = payload.get("current_q_number", attempt["current_q_number"])
+    if not all(isinstance(x, int) and not isinstance(x, bool) and x >= 0 for x in (elapsed, cur_q)):
+        raise AttemptError("elapsed_seconds/current_q_number must be non-negative integers", 400, "invalid_field")
+    if elapsed > paper["duration_minutes"] * 60 + GRACE_SECONDS:
         raise AttemptError("time expired; submit the attempt", 409, "time_expired")
+    capped_elapsed = min(elapsed, paper["duration_minutes"] * 60)
     items = payload.get("questions", [])
     if not isinstance(items, list):
         raise AttemptError("questions must be a list", 400, "invalid_field")
@@ -88,14 +91,10 @@ def sync_telemetry(conn, attempt_id: int, payload: dict) -> dict:
         if qid not in pk_map:
             raise AttemptError(f"question_id {qid!r} is not part of this attempt's paper", 400, "unknown_question")
         cleaned.append((pk_map[qid]["id"], _clean_item(it, pk_map[qid], conn)))
-    elapsed = payload.get("elapsed_seconds", attempt["elapsed_seconds"])
-    cur_q = payload.get("current_q_number", attempt["current_q_number"])
-    if not all(isinstance(x, int) and not isinstance(x, bool) and x >= 0 for x in (elapsed, cur_q)):
-        raise AttemptError("elapsed_seconds/current_q_number must be non-negative integers", 400, "invalid_field")
     with conn:  # all-or-nothing batch
         for pk, v in cleaned:
             repo.upsert_telemetry(conn, attempt_id, pk, v)
-        repo.update_attempt_progress(conn, attempt_id, elapsed, cur_q)
+        repo.update_attempt_progress(conn, attempt_id, capped_elapsed, cur_q)
     return {"saved": len(cleaned)}
 
 
@@ -112,6 +111,10 @@ def submit_attempt(conn, attempt_id: int) -> dict:
         raw += g.marks
         max_score += q["marks_correct"]
     now = datetime.now(timezone.utc)
-    elapsed = min(int((now - repo.parse_iso(attempt["started_at"])).total_seconds()), paper["duration_minutes"] * 60)
+    sum_q_time = int(round(sum(t["time_spent_seconds"] for t in tele.values())))
+    tracked = max(attempt["elapsed_seconds"] or 0, sum_q_time)
+    wall = int((now - repo.parse_iso(attempt["started_at"])).total_seconds())
+    used = tracked if tracked > 0 else max(0, wall)
+    elapsed = min(used, paper["duration_minutes"] * 60)
     repo.finalize_attempt(conn, attempt_id, graded, raw, max_score, elapsed)
     return {"attempt_id": attempt_id, "raw_score": raw, "max_score": max_score, "elapsed_seconds": elapsed}

@@ -1,7 +1,9 @@
 """CLI: parse + link + load one paper (or a folder of papers) into SQLite.
 
-    uv run python -m kaltblut.ingestion.load_db --key <key.pdf> --paper <paper.pdf>
-    uv run python -m kaltblut.ingestion.load_db --key <key.pdf> --paper-dir <folder/>
+Each PDF carries its own answer key.
+
+    uv run python -m kaltblut.ingestion.load_db --paper <paper.pdf>
+    uv run python -m kaltblut.ingestion.load_db --paper-dir question-papers/
 """
 from __future__ import annotations
 
@@ -15,40 +17,31 @@ from ..db.connection import connect, migrate
 from ..db.loader import PaperAlreadyIngested, load_paper
 from ..services.dashboard import cleanup_media_files
 from ..services.linker import LinkError, link
-from .answer_key_parser import parse_answer_key
 from .question_paper_parser import QuestionPaperParseError, parse_question_paper
-from .run import DEFAULT_KEY, DEFAULT_PAPER
+from .run import DEFAULT_PAPER
 
 
-def _collect_paper_pdfs(paper_arg: str, paper_dir: str | None, key_path: Path) -> tuple[list[Path], bool]:
+def _collect_paper_pdfs(paper_arg: str, paper_dir: str | None) -> tuple[list[Path], bool]:
     target = Path(paper_dir) if paper_dir else Path(paper_arg)
     if target.is_dir():
-        key_resolved = key_path.resolve()
-        pdfs = [
-            p for p in sorted(target.rglob("*.pdf"))
-            if p.is_file() and p.resolve() != key_resolved
-        ]
-        return pdfs, True
+        return [p for p in sorted(target.rglob("*.pdf")) if p.is_file()], True
     return [target], False
 
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--key", default=DEFAULT_KEY, help="Official NTA Final Answer Key PDF")
-    ap.add_argument("--paper", default=DEFAULT_PAPER, help="Question Paper PDF or folder of PDFs")
+    ap.add_argument("--paper", default=DEFAULT_PAPER, help="Question paper PDF (with answer key) or folder of PDFs")
     ap.add_argument("--paper-dir", default=None, help="Folder containing Question Paper PDFs")
     ap.add_argument("--media", default="data/media")
     ap.add_argument("--db", default="data/kaltblut.db")
     a = ap.parse_args(argv)
     logging.basicConfig(level=logging.INFO)
 
-    key_path = Path(a.key)
-    pdfs, is_batch = _collect_paper_pdfs(a.paper, a.paper_dir, key_path)
+    pdfs, is_batch = _collect_paper_pdfs(a.paper, a.paper_dir)
     if not pdfs:
         print(f"No question paper PDFs found in {a.paper_dir or a.paper}")
         return 1
 
-    shifts = parse_answer_key(key_path)
     conn = connect(a.db)
     migrate(conn)
 
@@ -63,8 +56,8 @@ def main(argv: list[str] | None = None) -> int:
                     extracted_paths.extend(q.media_paths)
                     for o in q.options:
                         extracted_paths.extend(o.media_paths)
-                linked = link(paper, shifts)
-                pid = load_paper(conn, paper, linked, str(key_path))
+                linked = link(paper)
+                pid = load_paper(conn, paper, linked)
                 n_q = conn.execute("SELECT COUNT(*) FROM questions WHERE paper_id=?", (pid,)).fetchone()[0]
                 n_o = conn.execute(
                     "SELECT COUNT(*) FROM options o JOIN questions q ON q.id=o.question_pk WHERE q.paper_id=?",

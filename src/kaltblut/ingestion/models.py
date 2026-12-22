@@ -5,34 +5,10 @@ from dataclasses import dataclass, field, asdict
 from typing import Any
 
 
-@dataclass(frozen=True)
-class KeyScope:
-    exam_year: int
-    session: str          # e.g. "2"
-    exam_date: str        # ISO yyyy-mm-dd
-    shift: str            # "First" | "Second"
-    center_type: str      # "India" | "Outside India"
-
-
-@dataclass
-class KeyEntry:
-    question_id: str
-    subject: str
-    raw_answer: str       # exactly as printed in the key (whitespace-collapsed)
-
-
-@dataclass
-class KeyShift:
-    scope: KeyScope
-    page_number: int
-    entries: list[KeyEntry] = field(default_factory=list)
-    diagnostics: list[str] = field(default_factory=list)
-
-
 @dataclass
 class ParsedOption:
-    option_id: str
-    option_label: str     # "1".."4" by display order in the PDF
+    option_id: str        # same as the label: "A".."D"
+    option_label: str     # "A".."D" as printed in the PDF
     display_order: int
     option_text: str = ""
     media_paths: list[str] = field(default_factory=list)
@@ -51,6 +27,7 @@ class ParsedQuestion:
     options: list[ParsedOption] = field(default_factory=list)
     review_flag: bool = False
     review_notes: list[str] = field(default_factory=list)
+    raw_answer: str = ""   # answer as printed in the paper's answer key ("Dropped" if none)
 
 
 @dataclass
@@ -63,6 +40,8 @@ class ParsedPaper:
     source_pdf: str
     questions: list[ParsedQuestion] = field(default_factory=list)
     diagnostics: list[str] = field(default_factory=list)
+    exam_year: int = 0
+    session: str = ""
 
 
 def to_dict(obj: Any) -> dict:

@@ -390,7 +390,7 @@
         };
       })
     };
-    if (payload.questions.length) {
+    if (payload.questions.length || elapsedSec > 0) {
       await fetch(`/api/attempts/${attemptId}/telemetry`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
@@ -484,6 +484,7 @@
       const q = questions[currentIdx];
       const t = teleById[q.question_id];
       t.user_response = null;
+      t.marked_for_review = false;
       t.status_state = deriveState(t);
       dirtyIds.add(q.question_id);
       renderAll();
@@ -566,23 +567,30 @@
 
     // Merge localStorage backup if it has more progress (e.g. accidental refresh before sync)
     const backup = loadLocalBackup();
-    if (backup && backup.teleById) {
-      questions.forEach((q) => {
-        const local = backup.teleById[q.question_id];
-        const srv = teleById[q.question_id];
-        if (!local || !srv) return;
-        const hasMoreActivity =
-          local.time_spent_seconds > srv.time_spent_seconds ||
-          local.visit_count > srv.visit_count ||
-          (local.visit_count >= srv.visit_count && (
-            local.user_response !== srv.user_response ||
-            Boolean(local.marked_for_review) !== Boolean(srv.marked_for_review)
-          ));
-        if (hasMoreActivity) {
-          teleById[q.question_id] = { ...srv, ...local };
-          dirtyIds.add(q.question_id);
-        }
-      });
+    if (backup) {
+      if (typeof backup.elapsedSec === "number" && backup.elapsedSec > elapsedSec) {
+        const diff = backup.elapsedSec - elapsedSec;
+        elapsedSec = backup.elapsedSec;
+        remainingSec = Math.max(0, remainingSec - diff);
+      }
+      if (backup.teleById) {
+        questions.forEach((q) => {
+          const local = backup.teleById[q.question_id];
+          const srv = teleById[q.question_id];
+          if (!local || !srv) return;
+          const hasMoreActivity =
+            local.time_spent_seconds > srv.time_spent_seconds ||
+            local.visit_count > srv.visit_count ||
+            (local.visit_count >= srv.visit_count && (
+              local.user_response !== srv.user_response ||
+              Boolean(local.marked_for_review) !== Boolean(srv.marked_for_review)
+            ));
+          if (hasMoreActivity) {
+            teleById[q.question_id] = { ...srv, ...local };
+            dirtyIds.add(q.question_id);
+          }
+        });
+      }
     }
 
     const startQNum = data.attempt.current_q_number || 1;

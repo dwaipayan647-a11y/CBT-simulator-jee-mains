@@ -4,9 +4,23 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>JEE Main CBT — Dashboard</title>
+  <script>
+    (function () {
+      try {
+        var t = localStorage.getItem("kaltblut_theme");
+        if (t !== "light" && t !== "dark") {
+          t = window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+        }
+        document.documentElement.dataset.theme = t;
+      } catch (_) {}
+    })();
+  </script>
   <link rel="stylesheet" href="{{ url_for('static', filename='css/cbt.css') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/modern.css') }}">
 </head>
-<body>
+<body class="modern-ui">
+  <a class="skip-link" href="#mainContent">Skip to main content</a>
+
   <header class="topbar">
     <div class="brand">
       <span class="brand-badge">NTA CBT</span>
@@ -16,13 +30,14 @@
       </div>
     </div>
     <div class="dash-header-actions">
+      <button class="theme-toggle" id="themeToggle" type="button" aria-pressed="false" aria-label="Switch theme">Theme</button>
       <button class="btn btn-green" id="btnOpenIngest" type="button">+ Add Question Paper</button>
     </div>
   </header>
 
-  <main class="container">
+  <main class="container" id="mainContent">
     <!-- Global KPIs -->
-    <section class="kpi-grid" id="dashKpis">
+    <section class="kpi-grid" id="dashKpis" aria-label="Overall performance summary">
       <div class="kpi-card">
         <div class="kpi-label">Papers in Bank</div>
         <div class="kpi-val">{{ papers|length }}</div>
@@ -31,26 +46,27 @@
     </section>
 
     <!-- Subject Mastery Strip -->
-    <section class="subject-strip" id="subjectStrip"></section>
+    <section class="subject-strip" id="subjectStrip" aria-label="Subject mastery summary"></section>
 
     <!-- Workspace Tabs -->
     <div class="dash-tabs">
-      <div class="dash-tab-group">
-        <button class="dash-tab active" data-tab="papers" type="button">
+      <div class="dash-tab-group" role="tablist" aria-label="Dashboard sections">
+        <button class="dash-tab active" id="tabBtnPapers" data-tab="papers" role="tab" aria-selected="true" aria-controls="panelPapers" type="button">
           Paper Library <span class="count-badge" id="tabPaperCount">{{ papers|length }}</span>
         </button>
-        <button class="dash-tab" data-tab="analytics" type="button">
+        <button class="dash-tab" id="tabBtnAnalytics" data-tab="analytics" role="tab" aria-selected="false" aria-controls="panelAnalytics" tabindex="-1" type="button">
           Analytics &amp; Attempts <span class="count-badge" id="tabAttemptCount">{{ attempts|length }}</span>
         </button>
       </div>
     </div>
 
     <!-- TAB 1: Paper Library -->
-    <section id="panelPapers">
+    <section id="panelPapers" role="tabpanel" aria-labelledby="tabBtnPapers">
       <div class="toolbar">
         <div class="toolbar-left">
+          <label class="sr-only" for="paperSearch">Search papers</label>
           <input type="search" class="input-search" id="paperSearch" placeholder="Search papers, dates, shifts...">
-          <label style="font-size:12px;color:var(--muted);">Group by:
+          <label for="paperGroupBy">Group by:
             <select class="select-ctrl" id="paperGroupBy">
               <option value="year_session">Year &amp; Session</option>
               <option value="exam_date">Exam Date</option>
@@ -59,7 +75,7 @@
               <option value="none">Flat List</option>
             </select>
           </label>
-          <label style="font-size:12px;color:var(--muted);">Filter:
+          <label for="paperFilter">Filter:
             <select class="select-ctrl" id="paperFilter">
               <option value="all">All Papers</option>
               <option value="attempted">Attempted Only</option>
@@ -68,37 +84,39 @@
             </select>
           </label>
         </div>
-        <div class="toolbar-right">
-          <button class="btn btn-outline btn-sm" id="btnAddPaperInline" type="button">+ Add Paper</button>
-        </div>
       </div>
 
       <div id="paperGroupsContainer">
         <!-- Server-rendered initial fallback so page is useful immediately -->
         {% if papers %}
         <div class="card">
-          <table class="data-table">
-            <tbody>
-              {% for p in papers %}
-              <tr>
-                <td><strong>{{ p.paper_name }}</strong></td>
-                <td>{{ p.exam_date }} &middot; {{ p.shift }} Shift</td>
-                <td><button class="btn btn-green btn-sm">Start Test</button></td>
-              </tr>
-              {% endfor %}
-            </tbody>
-          </table>
+          <div class="table-scroll">
+            <table class="data-table">
+              <tbody>
+                {% for p in papers %}
+                <tr>
+                  <td><strong>{{ p.paper_name }}</strong></td>
+                  <td>{{ p.exam_date }} &middot; {{ p.shift }} Shift</td>
+                  <td><button class="btn btn-green btn-sm" type="button">Start Test</button></td>
+                </tr>
+                {% endfor %}
+              </tbody>
+            </table>
+          </div>
         </div>
         {% endif %}
       </div>
     </section>
 
     <!-- TAB 2: Analytics & Attempts -->
-    <section id="panelAnalytics" style="display:none;">
+    <section id="panelAnalytics" role="tabpanel" aria-labelledby="tabBtnAnalytics" hidden>
+      <div id="dashScoreTrend"></div>
+
       <div class="toolbar">
         <div class="toolbar-left">
+          <label class="sr-only" for="attemptSearch">Search attempts</label>
           <input type="search" class="input-search" id="attemptSearch" placeholder="Search paper or attempt #...">
-          <label style="font-size:12px;color:var(--muted);">Group by:
+          <label for="attemptGroupBy">Group by:
             <select class="select-ctrl" id="attemptGroupBy">
               <option value="paper">Paper / Shift (Progression)</option>
               <option value="date">Attempt Date</option>
@@ -107,7 +125,7 @@
               <option value="none">Flat Chronological</option>
             </select>
           </label>
-          <label style="font-size:12px;color:var(--muted);">Status:
+          <label for="attemptStatusFilter">Status:
             <select class="select-ctrl" id="attemptStatusFilter">
               <option value="all">All Statuses</option>
               <option value="submitted">Submitted</option>
@@ -123,48 +141,32 @@
   </main>
 
   <!-- Add Question Paper Modal -->
-  <div class="modal-backdrop" id="ingestModal">
+  <div class="modal-backdrop" id="ingestModal" role="dialog" aria-modal="true" aria-labelledby="ingestModalTitle" aria-hidden="true">
     <div class="modal-box">
       <div class="modal-head">
-        <span>Add JEE Main Question Paper(s)</span>
-        <button class="btn btn-outline" id="ingestClose" style="padding:2px 8px;" type="button">&times;</button>
+        <span id="ingestModalTitle">Add JEE Main Question Paper(s)</span>
+        <button class="modal-close-btn" id="ingestClose" type="button" aria-label="Close add paper modal">&times;</button>
       </div>
       <form id="ingestForm">
         <div class="modal-body">
           <div class="form-group">
-            <span class="form-label">1. Question Paper PDF(s)</span>
-            <div class="radio-row">
+            <span class="form-label">Question Paper PDF(s)</span>
+            <div class="radio-row" role="radiogroup" aria-label="Upload mode">
               <label><input type="radio" name="paperMode" value="files" id="paperModeFiles" checked> Select PDF file(s)</label>
               <label><input type="radio" name="paperMode" value="folder" id="paperModeFolder"> Select folder of PDFs</label>
             </div>
             <div id="paperFilesWrap">
-              <input type="file" id="paperPdfInput" name="paper_pdf" accept=".pdf,application/pdf" class="file-input" multiple required>
-              <div class="form-hint">Pick one or more official NTA question paper PDFs (with Question IDs &amp; Option IDs).</div>
+              <input type="file" id="paperPdfInput" name="paper_pdf" accept=".pdf,application/pdf" class="file-input" multiple required aria-label="Select question paper PDF files">
+              <div class="form-hint">Pick one or more JEE Main question paper PDFs (with embedded Answer Key).</div>
             </div>
             <div id="paperFolderWrap" style="display:none;">
-              <input type="file" id="paperFolderInput" webkitdirectory directory multiple class="file-input">
-              <div class="form-hint">Select a folder of official NTA question paper PDFs. Non-PDF files are ignored automatically.</div>
+              <input type="file" id="paperFolderInput" webkitdirectory directory multiple class="file-input" aria-label="Select folder of question paper PDFs">
+              <div class="form-hint">Select a folder of JEE Main question paper PDFs (with embedded Answer Key). Non-PDF files are ignored automatically.</div>
             </div>
-            <div class="selection-summary" id="paperSelectionSummary" style="display:none;"></div>
+            <div class="selection-summary" id="paperSelectionSummary" style="display:none;" aria-live="polite"></div>
           </div>
 
-          <div class="form-group">
-            <span class="form-label">2. Official NTA Final Answer Key PDF</span>
-            <div class="radio-row">
-              <label><input type="radio" name="keyMode" value="existing" id="keyModeExisting" checked> Use stored Answer Key</label>
-              <label><input type="radio" name="keyMode" value="upload" id="keyModeUpload"> Upload new Answer Key PDF</label>
-            </div>
-            <div id="existingKeyWrap">
-              <select class="select-ctrl" id="existingKeySelect" name="existing_key" style="width:100%;"></select>
-              <div class="form-hint">One NTA Session Final Answer Key covers all shifts of that session.</div>
-            </div>
-            <div id="uploadKeyWrap" style="display:none;">
-              <input type="file" id="keyPdfInput" name="key_pdf" accept=".pdf,application/pdf" class="file-input">
-              <div class="form-hint">Upload a new NTA Final Answer Key PDF to parse and store locally.</div>
-            </div>
-          </div>
-
-          <div class="batch-progress-wrap" id="ingestProgressWrap" style="display:none;">
+          <div class="batch-progress-wrap" id="ingestProgressWrap" style="display:none;" role="status" aria-live="polite">
             <div class="batch-progress-head">
               <span id="ingestProgressText">Preparing...</span>
               <span id="ingestProgressCount"></span>
@@ -175,9 +177,10 @@
             <ul class="batch-results" id="ingestBatchResults"></ul>
           </div>
 
-          <div class="alert-box" id="ingestAlert"></div>
+          <div class="alert-box" id="ingestAlert" role="status" aria-live="polite"></div>
         </div>
         <div class="modal-foot">
+          <button class="btn btn-outline" id="ingestReset" type="button" style="display:none;">Add More</button>
           <button class="btn btn-outline" id="ingestCancel" type="button">Cancel</button>
           <button class="btn btn-green" id="ingestSubmit" type="submit">Parse &amp; Ingest Paper</button>
         </div>
@@ -186,15 +189,15 @@
   </div>
 
   <!-- Delete Confirmation Modal (Papers & Analytics) -->
-  <div class="modal-backdrop" id="deleteModal">
+  <div class="modal-backdrop" id="deleteModal" role="dialog" aria-modal="true" aria-labelledby="deleteModalTitle" aria-hidden="true">
     <div class="modal-box">
-      <div class="modal-head" style="background:#b91c1c;">
+      <div class="modal-head danger-head">
         <span id="deleteModalTitle">Confirm Deletion</span>
-        <button class="btn btn-outline" id="deleteClose" style="padding:2px 8px;" type="button">&times;</button>
+        <button class="modal-close-btn" id="deleteClose" type="button" aria-label="Close confirmation modal">&times;</button>
       </div>
       <div class="modal-body">
         <p id="deleteModalBody" style="margin:0;line-height:1.6;"></p>
-        <div class="alert-box alert-error" id="deleteAlert"></div>
+        <div class="alert-box alert-error" id="deleteAlert" role="alert"></div>
       </div>
       <div class="modal-foot">
         <button class="btn btn-outline" id="deleteCancel" type="button">Cancel</button>
@@ -203,12 +206,12 @@
     </div>
   </div>
 
-  <!-- NTA General Instructions Modal before starting CBT -->
-  <div class="modal-backdrop" id="instModal">
+  <!-- NTA General Instructions Modal before starting CBT (Strictly NTA CBT UI/UX) -->
+  <div class="modal-backdrop" id="instModal" role="dialog" aria-modal="true" aria-labelledby="instModalTitle" aria-hidden="true">
     <div class="modal-box wide">
       <div class="modal-head">
-        <span>General Instructions — <span id="instPaperName"></span></span>
-        <button class="btn btn-outline" id="instClose" style="padding:2px 8px;" type="button">&times;</button>
+        <span id="instModalTitle">General Instructions — <span id="instPaperName"></span></span>
+        <button class="btn btn-outline" id="instClose" style="padding:2px 8px;" type="button" aria-label="Close instructions">&times;</button>
       </div>
       <div class="modal-body">
         <ol style="line-height:1.7;padding-left:20px;">
@@ -237,6 +240,9 @@
     </div>
   </div>
 
+  <div class="chart-tooltip" id="dashTooltip" role="tooltip"></div>
+
+  <script src="{{ url_for('static', filename='js/theme.js') }}"></script>
   <script src="{{ url_for('static', filename='js/dashboard.js') }}"></script>
 </body>
 </html>
