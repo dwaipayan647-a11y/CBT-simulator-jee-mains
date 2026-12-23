@@ -31,6 +31,7 @@
     </div>
     <div class="dash-header-actions">
       <button class="theme-toggle" id="themeToggle" type="button" aria-pressed="false" aria-label="Switch theme">Theme</button>
+      <a class="btn btn-warn" id="btnOpenAdmin" href="{{ url_for('admin.console') }}" title="Logs, settings and diagnostics">Admin</a>
       <button class="btn btn-green" id="btnOpenIngest" type="button">+ Add Question Paper</button>
     </div>
   </header>
@@ -64,8 +65,11 @@
     <section id="panelPapers" role="tabpanel" aria-labelledby="tabBtnPapers">
       <div class="toolbar">
         <div class="toolbar-left">
-          <label class="sr-only" for="paperSearch">Search papers</label>
-          <input type="search" class="input-search" id="paperSearch" placeholder="Search papers, dates, shifts...">
+          <div class="search-box-wrap">
+            <label class="sr-only" for="paperSearch">Fuzzy search papers</label>
+            <input type="search" class="input-search" id="paperSearch" placeholder="Fuzzy search papers (e.g. 25 jan eve, 266ae) — press /" autocomplete="off">
+            <span class="search-match-count" id="paperSearchCount" hidden aria-live="polite"></span>
+          </div>
           <label for="paperGroupBy">Group by:
             <select class="select-ctrl" id="paperGroupBy">
               <option value="year_session">Year &amp; Session</option>
@@ -84,6 +88,7 @@
             </select>
           </label>
         </div>
+        <div class="toolbar-hint" aria-hidden="true">Drag-select, Shift/Ctrl+Click, Right-Click, or <kbd class="kbd-hint">Del</kbd></div>
       </div>
 
       <div id="paperGroupsContainer">
@@ -114,8 +119,11 @@
 
       <div class="toolbar">
         <div class="toolbar-left">
-          <label class="sr-only" for="attemptSearch">Search attempts</label>
-          <input type="search" class="input-search" id="attemptSearch" placeholder="Search paper or attempt #...">
+          <div class="search-box-wrap">
+            <label class="sr-only" for="attemptSearch">Fuzzy search attempts</label>
+            <input type="search" class="input-search" id="attemptSearch" placeholder="Fuzzy search paper, date, or #attempt..." autocomplete="off">
+            <span class="search-match-count" id="attemptSearchCount" hidden aria-live="polite"></span>
+          </div>
           <label for="attemptGroupBy">Group by:
             <select class="select-ctrl" id="attemptGroupBy">
               <option value="paper">Paper / Shift (Progression)</option>
@@ -134,6 +142,7 @@
             </select>
           </label>
         </div>
+        <div class="toolbar-hint" aria-hidden="true">Drag-select, Shift/Ctrl+Click, Right-Click, or <kbd class="kbd-hint">Del</kbd></div>
       </div>
 
       <div id="analyticsGroupsContainer"></div>
@@ -206,6 +215,26 @@
     </div>
   </div>
 
+  <!-- Admin Entry Warning Modal -->
+  <div class="modal-backdrop" id="adminModal" role="dialog" aria-modal="true" aria-labelledby="adminModalTitle" aria-hidden="true">
+    <div class="modal-box">
+      <div class="modal-head warn-head">
+        <span id="adminModalTitle">Admin Page Warning</span>
+        <button class="modal-close-btn" id="adminClose" type="button" aria-label="Close admin warning modal">&times;</button>
+      </div>
+      <div class="modal-body">
+        <p style="margin:0;line-height:1.6;">
+          <strong>You are entering the Admin page.</strong><br>
+          This area contains application logs, runtime settings, and diagnostics. Continue?
+        </p>
+      </div>
+      <div class="modal-foot">
+        <button class="btn btn-outline" id="adminCancel" type="button">Cancel</button>
+        <a class="btn btn-warn" id="adminProceed" href="{{ url_for('admin.console') }}">Enter Admin Page</a>
+      </div>
+    </div>
+  </div>
+
   <!-- NTA General Instructions Modal before starting CBT (Strictly NTA CBT UI/UX) -->
   <div class="modal-backdrop" id="instModal" role="dialog" aria-modal="true" aria-labelledby="instModalTitle" aria-hidden="true">
     <div class="modal-box wide">
@@ -240,9 +269,31 @@
     </div>
   </div>
 
+  <!-- Floating Batch Selection Bar -->
+  <div class="batch-bar" id="batchActionBar" role="region" aria-label="Batch selection actions" hidden>
+    <div class="batch-bar-info">
+      <span class="batch-bar-dot" aria-hidden="true"></span>
+      <strong id="batchCountText">0 selected</strong>
+    </div>
+    <div class="batch-bar-actions">
+      <button class="btn btn-outline btn-sm" id="batchSelectAll" type="button">Select All Visible</button>
+      <button class="btn btn-outline btn-sm" id="batchClear" type="button">Clear</button>
+      <button class="btn btn-danger btn-sm" id="batchDeleteBtn" type="button">
+        Delete Selected <kbd class="kbd-hint kbd-danger">Del</kbd>
+      </button>
+    </div>
+  </div>
+
+  <!-- Right-Click Context Menu -->
+  <div class="ctx-menu" id="contextMenu" role="menu" aria-hidden="true"></div>
+
+  <!-- Drag-Select Marquee Box -->
+  <div class="drag-select-box" id="dragSelectBox" aria-hidden="true"></div>
+
   <div class="chart-tooltip" id="dashTooltip" role="tooltip"></div>
 
   <script src="{{ url_for('static', filename='js/theme.js') }}"></script>
+  <script src="{{ url_for('static', filename='js/fuzzy.js') }}"></script>
   <script src="{{ url_for('static', filename='js/dashboard.js') }}"></script>
 </body>
 </html>

@@ -1,0 +1,133 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="csrf-token" content="{{ csrf }}">
+  <title>Admin Console — JEE Main CBT</title>
+  <script>
+    (function () {
+      try {
+        var t = localStorage.getItem("kaltblut_theme");
+        if (t !== "light" && t !== "dark") {
+          t = window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+        }
+        document.documentElement.dataset.theme = t;
+      } catch (_) {}
+    })();
+  </script>
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/cbt.css') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/modern.css') }}">
+</head>
+<body class="modern-ui">
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-badge">NTA CBT</span>
+      <div>
+        <div class="brand-title">Admin Console</div>
+        <div class="brand-sub">Logs &middot; Settings &middot; Diagnostics</div>
+      </div>
+    </div>
+    <div class="dash-header-actions">
+      <button class="theme-toggle" id="themeToggle" type="button" aria-pressed="false" aria-label="Switch theme">Theme</button>
+      <a class="btn btn-outline" href="{{ url_for('views.index') }}">&larr; Dashboard</a>
+      <form method="post" action="{{ url_for('admin.logout') }}" style="margin:0;">
+        <input type="hidden" name="csrf_token" value="{{ csrf }}">
+        <button class="btn btn-danger-outline" type="submit">Sign out</button>
+      </form>
+    </div>
+  </header>
+
+  <main class="container">
+    {% if default_creds %}
+    <div class="alert-box show alert-error" role="alert" style="margin-bottom:16px;">
+      Using the default <code>admin</code>/<code>admin</code> credentials. Set <code>KALTBLUT_ADMIN_USER</code> and
+      <code>KALTBLUT_ADMIN_PASSWORD</code> environment variables before exposing this server beyond localhost.
+    </div>
+    {% endif %}
+
+    <div class="dash-tabs">
+      <div class="dash-tab-group" role="tablist" aria-label="Admin sections">
+        <button class="dash-tab active" data-tab="logs" role="tab" aria-selected="true" type="button">Logs</button>
+        <button class="dash-tab" data-tab="settings" role="tab" aria-selected="false" type="button">Settings</button>
+        <button class="dash-tab" data-tab="system" role="tab" aria-selected="false" type="button">System</button>
+      </div>
+    </div>
+
+    <!-- LOGS -->
+    <section id="panelLogs" role="tabpanel">
+      <div class="toolbar">
+        <div class="toolbar-left">
+          <label for="logLevel">Level &ge;
+            <select class="select-ctrl" id="logLevel">
+              {% for lv in level_names %}<option value="{{ lv }}">{{ lv }}</option>{% endfor %}
+            </select>
+          </label>
+          <input type="search" class="input-search" id="logSearch" placeholder="Filter text (logger, message, traceback)" aria-label="Filter log text" autocomplete="off">
+          <label><input type="checkbox" id="logLive" checked> Live (2s)</label>
+          <label><input type="checkbox" id="logFollow" checked> Auto-scroll</label>
+        </div>
+        <div class="toolbar-left">
+          <span class="stat-chip" id="logStats" aria-live="polite">&mdash;</span>
+          <button class="btn btn-outline btn-sm" id="logRefresh" type="button">Refresh</button>
+          <a class="btn btn-outline btn-sm" href="{{ url_for('admin.logs_download') }}">Download file</a>
+          <button class="btn btn-danger-outline btn-sm" id="logClear" type="button">Clear buffer</button>
+        </div>
+      </div>
+      <div class="log-view" id="logView" role="log" aria-live="off" tabindex="0"></div>
+    </section>
+
+    <!-- SETTINGS -->
+    <section id="panelSettings" role="tabpanel" hidden>
+      <form class="card" id="settingsForm" novalidate>
+        <h2>Runtime Settings</h2>
+        <p class="form-hint" style="margin-top:-6px;">Changes apply immediately and are saved to <code>data/settings.json</code>.</p>
+        <div class="settings-grid">
+          <div class="form-group">
+            <label class="form-label" for="set_log_level">Log level</label>
+            <select class="select-ctrl" id="set_log_level" data-key="log_level">
+              {% for lv in level_names %}<option value="{{ lv }}">{{ lv }}</option>{% endfor %}
+            </select>
+            <div class="form-hint" data-hint="log_level"></div>
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="set_request_logging">Log HTTP requests</label>
+            <select class="select-ctrl" id="set_request_logging" data-key="request_logging">
+              <option value="true">Enabled</option>
+              <option value="false">Disabled</option>
+            </select>
+            <div class="form-hint" data-hint="request_logging"></div>
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="set_log_buffer_size">In-memory log buffer (lines)</label>
+            <input class="input-search" type="number" min="200" max="20000" step="100" id="set_log_buffer_size" data-key="log_buffer_size">
+            <div class="form-hint" data-hint="log_buffer_size"></div>
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="set_max_upload_mb">Max PDF upload size (MB)</label>
+            <input class="input-search" type="number" min="1" max="512" id="set_max_upload_mb" data-key="max_upload_mb">
+            <div class="form-hint" data-hint="max_upload_mb"></div>
+          </div>
+        </div>
+        <div class="alert-box" id="settingsAlert" role="status" aria-live="polite"></div>
+        <div style="display:flex;gap:8px;margin-top:14px;">
+          <button class="btn btn-green" type="submit">Save settings</button>
+          <button class="btn btn-outline" id="settingsDefaults" type="button">Reset form to defaults</button>
+        </div>
+      </form>
+    </section>
+
+    <!-- SYSTEM -->
+    <section id="panelSystem" role="tabpanel" hidden>
+      <div class="kpi-grid" id="sysKpis"></div>
+      <div class="card">
+        <h2>Paths &amp; Runtime</h2>
+        <div class="table-scroll"><table class="data-table"><tbody id="sysTable"></tbody></table></div>
+      </div>
+    </section>
+  </main>
+
+  <script src="{{ url_for('static', filename='js/theme.js') }}"></script>
+  <script src="{{ url_for('static', filename='js/admin.js') }}"></script>
+</body>
+</html>

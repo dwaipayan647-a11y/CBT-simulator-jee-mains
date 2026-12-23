@@ -233,3 +233,73 @@ def test_delete_paper_preserves_unrelated_raw_answer_keys(tmp_path):
     assert res.get_json()["removed_raw_files"] == 1
     assert not own_key.exists()
     assert unrelated_key.exists()
+
+
+def test_batch_delete_papers_and_attempts(tmp_path):
+    media, raw = tmp_path / "media", tmp_path / "raw"
+    (media / "s").mkdir(parents=True, exist_ok=True)
+    for name in ("100.png", "101.png", "102.png", "103.png", "104.png"):
+        (media / "s" / name).write_bytes(b"png")
+
+    app = create_app(tmp_path / "batch_del.db", media, raw)
+    conn = connect(app.config["DB_PATH"])
+    pids = []
+    for day in ("2026-04-02", "2026-04-03", "2026-04-04"):
+        paper, linked = synthetic()
+        paper.exam_date = day
+        paper.paper_name = f"JEE Main 2026 {day}"
+        linked.scope = dict(linked.scope, exam_date=day)
+        pids.append(load_paper(conn, paper, linked, "k.pdf"))
+    conn.close()
+
+    client = app.test_client()
+
+    # Create 3 attempts across first two papers
+    a1 = client.post("/api/attempts", json={"paper_id": pids[0]}).get_json()["attempt_id"]
+    a2 = client.post("/api/attempts", json={"paper_id": pids[0]}).get_json()["attempt_id"]
+    a3 = client.post("/api/attempts", json={"paper_id": pids[1]}).get_json()["attempt_id"]
+
+    # Validation checks
+    assert client.post("/api/attempts/batch-delete", json={"attempt_ids": []}).status_code == 400
+    assert client.post("/api/attempts/batch-delete", json={"attempt_ids": ["bad"]}).status_code == 400
+    assert client.post("/api/papers/batch-delete", json={"paper_ids": []}).status_code == 400
+
+    # Batch delete 2 attempts
+    res_att = client.post("/api/attempts/batch-delete", json={"attempt_ids": [a1, a2]})
+    assert res_att.status_code == 200
+    body_att = res_att.get_json()
+    assert body_att["deleted_count"] == 2
+    assert set(body_att["deleted_ids"]) == {a1, a2}
+    assert client.get(f"/api/attempts/{a1}").status_code == 404
+    assert client.get(f"/api/attempts/{a3}").status_code == 200
+
+    # Batch delete papers while pids[1] still has a3 without cascade -> 409
+    blocked = client.post("/api/papers/batch-delete", json={"paper_ids": [pids[0], pids[1]], "cascade": False})
+    assert blocked.status_code == 409
+    assert blocked.get_json()["attempt_count"] == 1
+
+    # Batch delete with cascade=True deletes both papers and a3
+    ok = client.post("/api/papers/batch-delete", json={"paper_ids": [pids[0], pids[1]], "cascade": True})
+    assert ok.status_code == 200
+    body = ok.get_json()
+    assert body["deleted_count"] == 2
+    assert body["deleted_attempts"] == 1
+    assert client.get(f"/api/attempts/{a3}").status_code == 404
+    remaining = client.get("/api/papers").get_json()["papers"]
+    assert [p["id"] for p in remaining] == [pids[2]]
+
+    # Deleting non-existent IDs returns 404
+    assert client.post("/api/papers/batch-delete", json={"paper_ids": [9999]}).status_code == 404
+    assert client.post("/api/attempts/batch-delete", json={"attempt_ids": [9999]}).status_code == 404
+
+
+def test_dashboard_html_has_fuzzy_search_and_batch_selection_ui(app_ctx):
+    _, client, _, _ = app_ctx
+    html = client.get("/").data.decode("utf-8")
+    assert "js/fuzzy.js" in html
+    assert 'id="paperSearchCount"' in html
+    assert 'id="attemptSearchCount"' in html
+    assert 'id="batchActionBar"' in html
+    assert 'id="batchDeleteBtn"' in html
+    assert 'id="contextMenu"' in html
+    assert 'id="dragSelectBox"' in html

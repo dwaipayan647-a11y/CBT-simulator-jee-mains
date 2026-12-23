@@ -12,6 +12,45 @@
   let autoCloseTimer = null;
   let lastFocusedBeforeModal = null;
 
+  const selectedIds = { papers: new Set(), analytics: new Set() };
+  const lastClickedId = { papers: null, analytics: null };
+  const visibleIds = { papers: [], analytics: [] };
+  let suppressNextClick = false;
+  let contextMenuOpen = false;
+
+  const GROUP_STATE_KEY = "kaltblut_group_state";
+  let groupExpandState = loadGroupState();
+
+  function loadGroupState() {
+    try {
+      const raw = localStorage.getItem(GROUP_STATE_KEY);
+      if (!raw) return {};
+      const parsed = JSON.parse(raw);
+      return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : {};
+    } catch (_) {
+      return {};
+    }
+  }
+
+  function saveGroupState() {
+    try {
+      localStorage.setItem(GROUP_STATE_KEY, JSON.stringify(groupExpandState));
+    } catch (_) {}
+  }
+
+  function groupStorageKey(kind, groupBy, groupKey) {
+    return `${kind}:${groupBy}:${groupKey}`;
+  }
+
+  function isGroupExpanded(kind, groupBy, groupKey, isSearching) {
+    if (isSearching) return true;
+    const key = groupStorageKey(kind, groupBy, groupKey);
+    if (Object.prototype.hasOwnProperty.call(groupExpandState, key)) {
+      return Boolean(groupExpandState[key]);
+    }
+    return groupBy === "none";
+  }
+
   function esc(str) {
     return String(str ?? "")
       .replaceAll("&", "&amp;")
@@ -115,52 +154,176 @@
     return Array.from(map.values());
   }
 
+  function getContainerForKind(kind) {
+    return kind === "papers" ? $("paperGroupsContainer") : $("analyticsGroupsContainer");
+  }
+
+  function pruneSelections() {
+    if (!state) return;
+    const validPapers = new Set(state.papers.map((p) => p.id));
+    const validAttempts = new Set(state.attempts.map((a) => a.id));
+    for (const id of Array.from(selectedIds.papers)) {
+      if (!validPapers.has(id)) selectedIds.papers.delete(id);
+    }
+    for (const id of Array.from(selectedIds.analytics)) {
+      if (!validAttempts.has(id)) selectedIds.analytics.delete(id);
+    }
+  }
+
+  function updateBatchBar() {
+    const bar = $("batchActionBar");
+    const sel = selectedIds[activeTab];
+    if (!sel || sel.size === 0) {
+      bar.hidden = true;
+      return;
+    }
+    const noun = activeTab === "papers"
+      ? (sel.size === 1 ? "paper" : "papers")
+      : (sel.size === 1 ? "attempt" : "attempts");
+    $("batchCountText").textContent = `${sel.size} ${noun} selected`;
+    bar.hidden = false;
+  }
+
+  function syncSelectionUI(kind) {
+    const container = getContainerForKind(kind);
+    const sel = selectedIds[kind];
+    if (container) {
+      container.querySelectorAll("tr.selectable-row").forEach((tr) => {
+        const id = Number(tr.dataset.itemId);
+        const isSel = sel.has(id);
+        tr.classList.toggle("selected", isSel);
+        const cb = tr.querySelector(".row-select-cb");
+        if (cb) cb.checked = isSel;
+      });
+      container.querySelectorAll(".group-head").forEach((head) => {
+        const cb = head.querySelector(".group-select-cb");
+        if (!cb) return;
+        const ids = (head.dataset.groupIds || "").split(",").filter(Boolean).map(Number);
+        const selectedCount = ids.filter((id) => sel.has(id)).length;
+        cb.checked = ids.length > 0 && selectedCount === ids.length;
+        cb.indeterminate = selectedCount > 0 && selectedCount < ids.length;
+      });
+    }
+    if (kind === activeTab) updateBatchBar();
+  }
+
+  function getExpandedRowIds(kind) {
+    const container = getContainerForKind(kind);
+    if (!container) return [];
+    return Array.from(
+      container.querySelectorAll(".group-card:not(.collapsed) tr.selectable-row")
+    ).map((tr) => Number(tr.dataset.itemId));
+  }
+
+  function selectRange(kind, fromId, toId, additive = true) {
+    const expanded = getExpandedRowIds(kind);
+    let ordered = expanded;
+    let i1 = ordered.indexOf(fromId);
+    let i2 = ordered.indexOf(toId);
+    if (i1 === -1 || i2 === -1) {
+      ordered = visibleIds[kind];
+      i1 = ordered.indexOf(fromId);
+      i2 = ordered.indexOf(toId);
+    }
+    if (i1 === -1 || i2 === -1) {
+      selectedIds[kind].add(toId);
+      return;
+    }
+    const start = Math.min(i1, i2);
+    const end = Math.max(i1, i2);
+    if (!additive) selectedIds[kind].clear();
+    for (let i = start; i <= end; i++) {
+      selectedIds[kind].add(ordered[i]);
+    }
+  }
+
+  function selectAllVisible(kind) {
+    const expanded = getExpandedRowIds(kind);
+    const targetIds = expanded.length > 0 ? expanded : visibleIds[kind];
+    targetIds.forEach((id) => selectedIds[kind].add(id));
+    syncSelectionUI(kind);
+  }
+
+  function clearSelection(kind) {
+    selectedIds[kind].clear();
+    lastClickedId[kind] = null;
+    syncSelectionUI(kind);
+  }
+
+  function updateSearchBadge(badgeId, query, matchedCount, totalCount) {
+    const el = $(badgeId);
+    if (!el) return;
+    if (!query) {
+      el.hidden = true;
+      el.textContent = "";
+      return;
+    }
+    el.hidden = false;
+    el.textContent = `${matchedCount} / ${totalCount}`;
+  }
+
   function renderPapers() {
-    const q = $("paperSearch").value.trim().toLowerCase();
+    const q = $("paperSearch").value.trim();
     const filter = $("paperFilter").value;
     const groupBy = $("paperGroupBy").value;
 
-    const list = state.papers.filter((p) => {
-      if (q) {
-        const hay = `${p.paper_name} ${p.exam_date} ${p.shift} ${p.center_type} ${p.group_label}`.toLowerCase();
-        if (!hay.includes(q)) return false;
-      }
+    const filteredByStatus = state.papers.filter((p) => {
       if (filter === "attempted" && p.submitted_count === 0) return false;
       if (filter === "unattempted" && p.submitted_count > 0) return false;
       if (filter === "in_progress" && !p.in_progress_attempt_id) return false;
       return true;
     });
 
+    const fuzzyHits = window.FuzzyFinder.searchItems(filteredByStatus, q, (p) => ({
+      primary: p.paper_name,
+      secondary: `${p.exam_date} ${p.shift} Shift ${p.center_type} ${p.group_label} S${p.session}`
+    }));
+
+    updateSearchBadge("paperSearchCount", q, fuzzyHits.length, filteredByStatus.length);
+
     const container = $("paperGroupsContainer");
-    if (!list.length) {
+    if (!fuzzyHits.length) {
+      visibleIds.papers = [];
       container.innerHTML = `<div class="card empty-state">
         No question papers match this view. Click <strong>+ Add Question Paper</strong> to ingest a JEE Main PDF.
       </div>`;
+      syncSelectionUI("papers");
       return;
     }
 
     let groups;
     if (groupBy === "year_session") {
-      groups = groupItems(list, (p) => p.group_key, (p) => p.group_label);
+      groups = groupItems(fuzzyHits, (h) => h.item.group_key, (h) => h.item.group_label);
     } else if (groupBy === "exam_date") {
-      groups = groupItems(list, (p) => p.exam_date, (p) => `Exam Date: ${p.exam_date}`);
+      groups = groupItems(fuzzyHits, (h) => h.item.exam_date, (h) => `Exam Date: ${h.item.exam_date}`);
     } else if (groupBy === "scope_shift") {
-      groups = groupItems(list, (p) => `${p.center_type}|${p.shift}`, (p) => `${p.center_type} · ${p.shift} Shift`);
+      groups = groupItems(fuzzyHits, (h) => `${h.item.center_type}|${h.item.shift}`, (h) => `${h.item.center_type} · ${h.item.shift} Shift`);
     } else if (groupBy === "attempt_status") {
       groups = groupItems(
-        list,
-        (p) => (p.submitted_count > 0 ? "attempted" : "unattempted"),
-        (p) => (p.submitted_count > 0 ? "Attempted Papers" : "Not Yet Attempted")
+        fuzzyHits,
+        (h) => (h.item.submitted_count > 0 ? "attempted" : "unattempted"),
+        (h) => (h.item.submitted_count > 0 ? "Attempted Papers" : "Not Yet Attempted")
       );
     } else {
-      groups = [{ key: "all", label: `All Question Papers (${list.length})`, items: list }];
+      groups = [{ key: "all", label: `All Question Papers (${fuzzyHits.length})`, items: fuzzyHits }];
     }
 
+    visibleIds.papers = groups.flatMap((g) => g.items.map((h) => h.item.id));
+
     container.innerHTML = groups.map((g, gi) => {
-      const bestScores = g.items.map((p) => p.best_score).filter((v) => v !== null);
+      const papersInGroup = g.items.map((h) => h.item);
+      const groupIds = papersInGroup.map((p) => p.id);
+      const bestScores = papersInGroup.map((p) => p.best_score).filter((v) => v !== null);
       const groupBest = bestScores.length ? Math.max(...bestScores) : null;
       const bodyId = `paperGroupBody_${gi}`;
-      const rowsHtml = g.items.map((p) => {
+      const storageKey = groupStorageKey("papers", groupBy, g.key);
+      const expanded = isGroupExpanded("papers", groupBy, g.key, Boolean(q));
+      const rowsHtml = g.items.map((hit) => {
+        const p = hit.item;
+        const isSel = selectedIds.papers.has(p.id);
+        const nameHtml = q
+          ? window.FuzzyFinder.highlight(p.paper_name, hit.primaryIndices, esc)
+          : esc(p.paper_name);
         const perf = p.submitted_count > 0
           ? `<strong>Best: ${p.best_score}/${p.total_marks}</strong> <span class="txt-muted">(${p.submitted_count} submitted${p.avg_score !== null ? `, avg ${p.avg_score}` : ""})</span> ${deltaChip(p.score_delta)}`
           : `<span class="txt-muted">Not attempted yet</span>`;
@@ -168,9 +331,12 @@
           ? `<a class="btn btn-blue btn-sm" href="/attempts/${p.in_progress_attempt_id}">Resume #${p.in_progress_attempt_id}</a>`
           : "";
         return `
-          <tr>
+          <tr class="selectable-row${isSel ? " selected" : ""}" data-item-kind="papers" data-item-id="${p.id}">
+            <td class="col-select">
+              <input type="checkbox" class="row-select-cb" ${isSel ? "checked" : ""} aria-label="Select ${esc(p.paper_name)}">
+            </td>
             <td>
-              <strong>${esc(p.paper_name)}</strong>
+              <strong>${nameHtml}</strong>
               <div class="meta-sub">${esc(p.exam_date)} &middot; ${esc(p.shift)} Shift &middot; ${esc(p.center_type)}</div>
             </td>
             <td>${p.duration_minutes} min &middot; ${p.total_marks} marks</td>
@@ -179,7 +345,6 @@
               <div class="paper-row-actions">
                 ${resumeBtn}
                 <button class="btn btn-green btn-sm start-paper-btn" data-id="${p.id}" data-name="${esc(p.paper_name)}" data-duration="${p.duration_minutes}" type="button">Start Test</button>
-                <button class="btn btn-danger-outline btn-sm del-paper-btn" data-id="${p.id}" data-name="${esc(p.paper_name)}" data-attempts="${p.attempt_count}" type="button">Delete</button>
               </div>
             </td>
           </tr>
@@ -187,20 +352,26 @@
       }).join("");
 
       return `
-        <div class="group-card">
-          <button class="group-head" type="button" aria-expanded="true" aria-controls="${bodyId}">
-            <span class="group-title"><span class="group-chevron" aria-hidden="true">&#9660;</span> ${esc(g.label)}</span>
-            <span class="group-stats">
-              <span class="stat-chip">${g.items.length} paper${g.items.length === 1 ? "" : "s"}</span>
-              <span class="stat-chip">${bestScores.length} attempted</span>
-              ${groupBest !== null ? `<span class="stat-chip">Best: ${groupBest}</span>` : ""}
-            </span>
-          </button>
+        <div class="group-card${expanded ? "" : " collapsed"}" data-storage-key="${esc(storageKey)}">
+          <div class="group-head" data-group-kind="papers" data-group-label="${esc(g.label)}" data-group-ids="${groupIds.join(",")}">
+            <label class="group-cb-wrap" title="Select all in ${esc(g.label)}">
+              <input type="checkbox" class="group-select-cb" aria-label="Select all in ${esc(g.label)}">
+            </label>
+            <button class="group-toggle-btn" type="button" aria-expanded="${expanded}" aria-controls="${bodyId}">
+              <span class="group-title"><span class="group-chevron" aria-hidden="true">&#9660;</span> ${esc(g.label)}</span>
+              <span class="group-stats">
+                <span class="stat-chip">${g.items.length} paper${g.items.length === 1 ? "" : "s"}</span>
+                <span class="stat-chip">${bestScores.length} attempted</span>
+                ${groupBest !== null ? `<span class="stat-chip">Best: ${groupBest}</span>` : ""}
+              </span>
+            </button>
+          </div>
           <div class="group-body" id="${bodyId}">
             <div class="table-scroll">
               <table class="data-table">
                 <thead>
                   <tr>
+                    <th class="col-select"><span class="sr-only">Select</span></th>
                     <th>Paper &amp; Shift</th>
                     <th>Format</th>
                     <th>Performance</th>
@@ -216,14 +387,11 @@
     }).join("");
 
     wireGroupToggles(container);
+    wireSelectionHandlers(container, "papers");
+    syncSelectionUI("papers");
     container.querySelectorAll(".start-paper-btn").forEach((btn) => {
       btn.addEventListener("click", () => openInstructionsModal(
         Number(btn.dataset.id), btn.dataset.name, btn.dataset.duration
-      ));
-    });
-    container.querySelectorAll(".del-paper-btn").forEach((btn) => {
-      btn.addEventListener("click", () => openDeletePaperModal(
-        Number(btn.dataset.id), btn.dataset.name, Number(btn.dataset.attempts)
       ));
     });
   }
@@ -340,48 +508,60 @@
   function renderAnalytics() {
     renderDashScoreTrend();
 
-    const q = $("attemptSearch").value.trim().toLowerCase();
+    const q = $("attemptSearch").value.trim();
     const statusFilter = $("attemptStatusFilter").value;
     const groupBy = $("attemptGroupBy").value;
 
-    const list = state.attempts.filter((a) => {
-      if (statusFilter !== "all" && a.status !== statusFilter) return false;
-      if (q) {
-        const hay = `#${a.id} ${a.paper_name} ${a.exam_date} ${a.shift} ${a.status}`.toLowerCase();
-        if (!hay.includes(q)) return false;
-      }
-      return true;
-    });
+    const filteredByStatus = state.attempts.filter((a) => statusFilter === "all" || a.status === statusFilter);
+    const fuzzyHits = window.FuzzyFinder.searchItems(filteredByStatus, q, (a) => ({
+      primary: a.paper_name,
+      secondary: `#${a.id} ${a.exam_date} ${a.shift} Shift ${a.status} ${a.attempt_date} S${a.session} ${a.exam_year}`
+    }));
+
+    updateSearchBadge("attemptSearchCount", q, fuzzyHits.length, filteredByStatus.length);
 
     const container = $("analyticsGroupsContainer");
-    if (!list.length) {
+    if (!fuzzyHits.length) {
+      visibleIds.analytics = [];
       container.innerHTML = `<div class="card empty-state">No attempts or analytics match this filter.</div>`;
+      syncSelectionUI("analytics");
       return;
     }
 
     let groups;
     if (groupBy === "paper") {
-      groups = groupItems(list, (a) => String(a.paper_id), (a) => `${a.paper_name} (${a.exam_date} · ${a.shift})`);
+      groups = groupItems(fuzzyHits, (h) => String(h.item.paper_id), (h) => `${h.item.paper_name} (${h.item.exam_date} · ${h.item.shift})`);
     } else if (groupBy === "date") {
-      groups = groupItems(list, (a) => a.attempt_date, (a) => `Attempted on ${a.attempt_date}`);
+      groups = groupItems(fuzzyHits, (h) => h.item.attempt_date, (h) => `Attempted on ${h.item.attempt_date}`);
     } else if (groupBy === "status") {
       const labels = { in_progress: "In Progress", submitted: "Submitted", abandoned: "Abandoned" };
-      groups = groupItems(list, (a) => a.status, (a) => labels[a.status] || a.status);
+      groups = groupItems(fuzzyHits, (h) => h.item.status, (h) => labels[h.item.status] || h.item.status);
     } else if (groupBy === "year_session") {
-      groups = groupItems(list, (a) => `${a.exam_year}-S${a.session}`, (a) => `JEE Main ${a.exam_year} · Session ${a.session}`);
+      groups = groupItems(fuzzyHits, (h) => `${h.item.exam_year}-S${h.item.session}`, (h) => `JEE Main ${h.item.exam_year} · Session ${h.item.session}`);
     } else {
-      groups = [{ key: "all", label: `All Attempts (${list.length})`, items: list }];
+      groups = [{ key: "all", label: `All Attempts (${fuzzyHits.length})`, items: fuzzyHits }];
     }
 
+    visibleIds.analytics = groups.flatMap((g) => g.items.map((h) => h.item.id));
+
     container.innerHTML = groups.map((g, gi) => {
-      const sub = g.items.filter((a) => a.status === "submitted" && a.raw_score !== null);
+      const itemsInGroup = g.items.map((h) => h.item);
+      const groupIds = itemsInGroup.map((a) => a.id);
+      const sub = itemsInGroup.filter((a) => a.status === "submitted" && a.raw_score !== null);
       const scores = sub.map((a) => a.raw_score);
       const best = scores.length ? Math.max(...scores) : null;
       const avg = scores.length ? Math.round((scores.reduce((x, y) => x + y, 0) / scores.length) * 10) / 10 : null;
       const delta = groupBy === "paper" && sub.length >= 2 ? Math.round((sub[0].raw_score - sub[1].raw_score) * 10) / 10 : null;
       const bodyId = `attemptGroupBody_${gi}`;
+      const storageKey = groupStorageKey("analytics", groupBy, g.key);
+      const expanded = isGroupExpanded("analytics", groupBy, g.key, Boolean(q));
 
-      const rowsHtml = g.items.map((a) => {
+      const rowsHtml = g.items.map((hit) => {
+        const a = hit.item;
+        const isSel = selectedIds.analytics.has(a.id);
+        const paperHtml = q
+          ? window.FuzzyFinder.highlight(a.paper_name, hit.primaryIndices, esc)
+          : esc(a.paper_name);
         const scoreCell = a.raw_score !== null
           ? `<strong>${a.raw_score}</strong> / ${a.max_score}`
           : "—";
@@ -396,9 +576,12 @@
             : `<span class="meta-sub">Closed</span>`;
 
         return `
-          <tr>
+          <tr class="selectable-row${isSel ? " selected" : ""}" data-item-kind="analytics" data-item-id="${a.id}">
+            <td class="col-select">
+              <input type="checkbox" class="row-select-cb" ${isSel ? "checked" : ""} aria-label="Select Attempt #${a.id}">
+            </td>
             <td><strong>#${a.id}</strong></td>
-            ${groupBy !== "paper" ? `<td>${esc(a.paper_name)}</td>` : ""}
+            ${groupBy !== "paper" ? `<td>${paperHtml}</td>` : ""}
             <td>${statusPill(a.status)}</td>
             <td class="meta-sub">${esc(a.started_at.slice(0, 19).replace("T", " "))} UTC</td>
             <td>${scoreCell}</td>
@@ -408,7 +591,6 @@
             <td>
               <div class="attempt-row-actions">
                 ${primaryAction}
-                <button class="btn btn-danger-outline btn-sm del-attempt-btn" data-id="${a.id}" data-paper="${esc(a.paper_name)}" type="button">Delete</button>
               </div>
             </td>
           </tr>
@@ -416,21 +598,27 @@
       }).join("");
 
       return `
-        <div class="group-card">
-          <button class="group-head" type="button" aria-expanded="true" aria-controls="${bodyId}">
-            <span class="group-title"><span class="group-chevron" aria-hidden="true">&#9660;</span> ${esc(g.label)}</span>
-            <span class="group-stats">
-              <span class="stat-chip">${g.items.length} attempt${g.items.length === 1 ? "" : "s"}</span>
-              ${best !== null ? `<span class="stat-chip">Best: ${best}</span>` : ""}
-              ${avg !== null ? `<span class="stat-chip">Avg: ${avg}</span>` : ""}
-              ${deltaChip(delta)}
-            </span>
-          </button>
+        <div class="group-card${expanded ? "" : " collapsed"}" data-storage-key="${esc(storageKey)}">
+          <div class="group-head" data-group-kind="analytics" data-group-label="${esc(g.label)}" data-group-ids="${groupIds.join(",")}">
+            <label class="group-cb-wrap" title="Select all in ${esc(g.label)}">
+              <input type="checkbox" class="group-select-cb" aria-label="Select all in ${esc(g.label)}">
+            </label>
+            <button class="group-toggle-btn" type="button" aria-expanded="${expanded}" aria-controls="${bodyId}">
+              <span class="group-title"><span class="group-chevron" aria-hidden="true">&#9660;</span> ${esc(g.label)}</span>
+              <span class="group-stats">
+                <span class="stat-chip">${g.items.length} attempt${g.items.length === 1 ? "" : "s"}</span>
+                ${best !== null ? `<span class="stat-chip">Best: ${best}</span>` : ""}
+                ${avg !== null ? `<span class="stat-chip">Avg: ${avg}</span>` : ""}
+                ${deltaChip(delta)}
+              </span>
+            </button>
+          </div>
           <div class="group-body" id="${bodyId}">
             <div class="table-scroll">
               <table class="data-table">
                 <thead>
                   <tr>
+                    <th class="col-select"><span class="sr-only">Select</span></th>
                     <th>#</th>
                     ${groupBy !== "paper" ? "<th>Paper</th>" : ""}
                     <th>Status</th>
@@ -451,17 +639,341 @@
     }).join("");
 
     wireGroupToggles(container);
-    container.querySelectorAll(".del-attempt-btn").forEach((btn) => {
-      btn.addEventListener("click", () => openDeleteAttemptModal(Number(btn.dataset.id), btn.dataset.paper));
-    });
+    wireSelectionHandlers(container, "analytics");
+    syncSelectionUI("analytics");
   }
 
   function wireGroupToggles(container) {
-    container.querySelectorAll(".group-head").forEach((head) => {
-      head.addEventListener("click", () => {
-        const collapsed = head.parentElement.classList.toggle("collapsed");
-        head.setAttribute("aria-expanded", String(!collapsed));
+    container.querySelectorAll(".group-toggle-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const card = btn.closest(".group-card");
+        if (!card) return;
+        const collapsed = card.classList.toggle("collapsed");
+        btn.setAttribute("aria-expanded", String(!collapsed));
+        const key = card.dataset.storageKey;
+        if (key) {
+          groupExpandState[key] = !collapsed;
+          saveGroupState();
+        }
       });
+    });
+  }
+
+  function wireSelectionHandlers(container, kind) {
+    // Group checkbox select/deselect all in group
+    container.querySelectorAll(".group-select-cb").forEach((cb) => {
+      cb.addEventListener("click", (e) => e.stopPropagation());
+      cb.addEventListener("change", () => {
+        const head = cb.closest(".group-head");
+        const ids = (head.dataset.groupIds || "").split(",").filter(Boolean).map(Number);
+        const sel = selectedIds[kind];
+        if (cb.checked) {
+          ids.forEach((id) => sel.add(id));
+        } else {
+          ids.forEach((id) => sel.delete(id));
+        }
+        syncSelectionUI(kind);
+      });
+    });
+
+    // Row checkboxes & row clicks
+    container.querySelectorAll("tr.selectable-row").forEach((tr) => {
+      const id = Number(tr.dataset.itemId);
+      const cb = tr.querySelector(".row-select-cb");
+      if (cb) {
+        cb.addEventListener("click", (e) => {
+          e.stopPropagation();
+          const sel = selectedIds[kind];
+          if (e.shiftKey && lastClickedId[kind] !== null) {
+            selectRange(kind, lastClickedId[kind], id, true);
+          } else if (cb.checked) {
+            sel.add(id);
+          } else {
+            sel.delete(id);
+          }
+          lastClickedId[kind] = id;
+          syncSelectionUI(kind);
+        });
+      }
+
+      tr.addEventListener("click", (e) => {
+        if (suppressNextClick) return;
+        if (e.target.closest("button, a, input, label, select")) return;
+        const sel = selectedIds[kind];
+        if (e.shiftKey && lastClickedId[kind] !== null) {
+          const winSel = window.getSelection();
+          if (winSel) winSel.removeAllRanges();
+          selectRange(kind, lastClickedId[kind], id, true);
+        } else if (e.ctrlKey || e.metaKey) {
+          const winSel = window.getSelection();
+          if (winSel) winSel.removeAllRanges();
+          if (sel.has(id)) sel.delete(id);
+          else sel.add(id);
+        } else {
+          if (sel.size === 1 && sel.has(id)) {
+            sel.clear();
+          } else {
+            sel.clear();
+            sel.add(id);
+          }
+        }
+        lastClickedId[kind] = id;
+        syncSelectionUI(kind);
+      });
+    });
+  }
+
+  function closeContextMenu() {
+    const menu = $("contextMenu");
+    if (!menu) return;
+    menu.classList.remove("open");
+    menu.setAttribute("aria-hidden", "true");
+    menu.innerHTML = "";
+    contextMenuOpen = false;
+  }
+
+  function openContextMenu(clientX, clientY, entries) {
+    const menu = $("contextMenu");
+    if (!menu || !entries.length) return;
+    menu.innerHTML = entries.map((entry, idx) => {
+      if (entry.divider) return `<div class="ctx-divider" role="separator"></div>`;
+      const cls = `ctx-item${entry.danger ? " ctx-danger" : ""}`;
+      const hint = entry.shortcut ? `<kbd class="kbd-hint">${esc(entry.shortcut)}</kbd>` : "";
+      return `<button class="${cls}" type="button" role="menuitem" data-ctx-idx="${idx}"><span>${esc(entry.label)}</span>${hint}</button>`;
+    }).join("");
+
+    menu.classList.add("open");
+    menu.setAttribute("aria-hidden", "false");
+    contextMenuOpen = true;
+
+    const mw = menu.offsetWidth || 210;
+    const mh = menu.offsetHeight || 120;
+    const x = Math.min(clientX, window.innerWidth - mw - 10);
+    const y = Math.min(clientY, window.innerHeight - mh - 10);
+    menu.style.left = `${Math.max(8, x)}px`;
+    menu.style.top = `${Math.max(8, y)}px`;
+
+    menu.querySelectorAll(".ctx-item").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const item = entries[Number(btn.dataset.ctxIdx)];
+        closeContextMenu();
+        if (item && typeof item.action === "function") item.action();
+      });
+    });
+  }
+
+  function setupContainerInteractions(container, kind) {
+    // 1. Marquee drag-select
+    container.addEventListener("mousedown", (e) => {
+      if (e.button !== 0) return;
+      if (e.target.closest("button, a, input, select, textarea, .group-head")) return;
+      // Prevent native browser table-cell selection (Firefox Ctrl+Click) and text highlight (Shift+Click)
+      if (e.ctrlKey || e.metaKey || e.shiftKey) {
+        e.preventDefault();
+      }
+      closeContextMenu();
+
+      const startX = e.clientX;
+      const startY = e.clientY;
+      const additive = e.ctrlKey || e.metaKey || e.shiftKey;
+      const baseSelection = new Set(selectedIds[kind]);
+      let dragging = false;
+      const box = $("dragSelectBox");
+
+      const onMove = (ev) => {
+        const dx = ev.clientX - startX;
+        const dy = ev.clientY - startY;
+        if (!dragging && Math.hypot(dx, dy) < 6) return;
+
+        if (!dragging) {
+          dragging = true;
+          document.body.classList.add("dragging-select");
+          box.classList.add("active");
+          const winSel = window.getSelection();
+          if (winSel) winSel.removeAllRanges();
+        }
+
+        const left = Math.min(startX, ev.clientX);
+        const top = Math.min(startY, ev.clientY);
+        const width = Math.abs(ev.clientX - startX);
+        const height = Math.abs(ev.clientY - startY);
+        box.style.left = `${left}px`;
+        box.style.top = `${top}px`;
+        box.style.width = `${width}px`;
+        box.style.height = `${height}px`;
+
+        const rectRight = left + width;
+        const rectBottom = top + height;
+        const nextSet = additive ? new Set(baseSelection) : new Set();
+
+        container.querySelectorAll("tr.selectable-row").forEach((tr) => {
+          const r = tr.getBoundingClientRect();
+          if (r.width === 0 || r.height === 0) return;
+          const intersects = !(r.right < left || r.left > rectRight || r.bottom < top || r.top > rectBottom);
+          if (intersects) nextSet.add(Number(tr.dataset.itemId));
+        });
+
+        selectedIds[kind] = nextSet;
+        syncSelectionUI(kind);
+      };
+
+      const onUp = () => {
+        window.removeEventListener("mousemove", onMove);
+        window.removeEventListener("mouseup", onUp);
+        if (dragging) {
+          box.classList.remove("active");
+          document.body.classList.remove("dragging-select");
+          suppressNextClick = true;
+          setTimeout(() => { suppressNextClick = false; }, 0);
+        }
+      };
+
+      window.addEventListener("mousemove", onMove);
+      window.addEventListener("mouseup", onUp);
+    });
+
+    // 2. Right-click context menu on group headers & rows
+    container.addEventListener("contextmenu", (e) => {
+      const head = e.target.closest(".group-head");
+      if (head) {
+        e.preventDefault();
+        const label = head.dataset.groupLabel || "Group";
+        const ids = (head.dataset.groupIds || "").split(",").filter(Boolean).map(Number);
+        if (!ids.length) return;
+        const sel = selectedIds[kind];
+        const anySelected = ids.some((id) => sel.has(id));
+        const noun = kind === "papers"
+          ? (ids.length === 1 ? "paper" : "papers")
+          : (ids.length === 1 ? "attempt" : "attempts");
+        const menuItems = [
+          {
+            label: `Select all in group (${ids.length})`,
+            action: () => {
+              ids.forEach((id) => sel.add(id));
+              syncSelectionUI(kind);
+            }
+          }
+        ];
+        if (anySelected) {
+          menuItems.push({
+            label: "Deselect group",
+            action: () => {
+              ids.forEach((id) => sel.delete(id));
+              syncSelectionUI(kind);
+            }
+          });
+        }
+        menuItems.push({ divider: true });
+        menuItems.push({
+          label: `Delete entire group (${ids.length} ${noun})...`,
+          danger: true,
+          action: () => {
+            if (kind === "papers") openBatchDeletePapersModal(ids, label);
+            else openBatchDeleteAttemptsModal(ids, label);
+          }
+        });
+        openContextMenu(e.clientX, e.clientY, menuItems);
+        return;
+      }
+
+      const row = e.target.closest("tr.selectable-row");
+      if (!row) return;
+      e.preventDefault();
+      const id = Number(row.dataset.itemId);
+      const sel = selectedIds[kind];
+      if (!sel.has(id)) {
+        sel.clear();
+        sel.add(id);
+        lastClickedId[kind] = id;
+        syncSelectionUI(kind);
+      }
+
+      const selectedList = Array.from(sel);
+      const groupHead = row.closest(".group-card")?.querySelector(".group-head");
+      const groupIds = groupHead ? (groupHead.dataset.groupIds || "").split(",").filter(Boolean).map(Number) : [];
+      const menuItems = [];
+
+      if (selectedList.length === 1) {
+        if (kind === "papers") {
+          const p = state.papers.find((x) => x.id === id);
+          if (p) {
+            menuItems.push({
+              label: "Start Test",
+              action: () => openInstructionsModal(p.id, p.paper_name, p.duration_minutes)
+            });
+            if (p.in_progress_attempt_id) {
+              menuItems.push({
+                label: `Resume Attempt #${p.in_progress_attempt_id}`,
+                action: () => { window.location.href = `/attempts/${p.in_progress_attempt_id}`; }
+              });
+            }
+          }
+        } else {
+          const a = state.attempts.find((x) => x.id === id);
+          if (a) {
+            if (a.status === "submitted") {
+              menuItems.push({
+                label: "View Analytics",
+                action: () => { window.location.href = `/attempts/${a.id}/analytics`; }
+              });
+            } else if (a.status === "in_progress") {
+              menuItems.push({
+                label: "Resume Attempt",
+                action: () => { window.location.href = `/attempts/${a.id}`; }
+              });
+            }
+          }
+        }
+        if (groupIds.length > 1) {
+          menuItems.push({
+            label: `Select all in group (${groupIds.length})`,
+            action: () => {
+              groupIds.forEach((gid) => sel.add(gid));
+              syncSelectionUI(kind);
+            }
+          });
+        }
+        menuItems.push({ divider: true });
+        if (kind === "papers") {
+          const p = state.papers.find((x) => x.id === id);
+          menuItems.push({
+            label: "Delete Paper...",
+            shortcut: "Del",
+            danger: true,
+            action: () => p && openDeletePaperModal(p.id, p.paper_name, p.attempt_count)
+          });
+        } else {
+          const a = state.attempts.find((x) => x.id === id);
+          menuItems.push({
+            label: "Delete Attempt & Analytics...",
+            shortcut: "Del",
+            danger: true,
+            action: () => a && openDeleteAttemptModal(a.id, a.paper_name)
+          });
+        }
+      } else {
+        const noun = kind === "papers" ? "Papers" : "Attempts";
+        const expandedCount = getExpandedRowIds(kind).length || visibleIds[kind].length;
+        menuItems.push({
+          label: `Delete ${selectedList.length} Selected ${noun}...`,
+          shortcut: "Del",
+          danger: true,
+          action: () => triggerBatchDelete(kind)
+        });
+        menuItems.push({ divider: true });
+        menuItems.push({
+          label: `Select all visible (${expandedCount})`,
+          shortcut: "Ctrl+A",
+          action: () => selectAllVisible(kind)
+        });
+        menuItems.push({
+          label: "Clear selection",
+          shortcut: "Esc",
+          action: () => clearSelection(kind)
+        });
+      }
+
+      openContextMenu(e.clientX, e.clientY, menuItems);
     });
   }
 
@@ -611,9 +1123,81 @@
     openModalEl("deleteModal");
   }
 
+  function openBatchDeletePapersModal(ids, groupLabel = null) {
+    if (!ids.length) return;
+    if (ids.length === 1 && !groupLabel) {
+      const p = state.papers.find((x) => x.id === ids[0]);
+      if (p) {
+        openDeletePaperModal(p.id, p.paper_name, p.attempt_count);
+        return;
+      }
+    }
+    const items = ids.map((id) => state.papers.find((p) => p.id === id)).filter(Boolean);
+    const totalAttempts = items.reduce((acc, p) => acc + (p.attempt_count || 0), 0);
+    pendingDelete = { kind: "papers_batch", ids: items.map((p) => p.id), cascade: totalAttempts > 0 };
+
+    $("deleteModalTitle").textContent = groupLabel
+      ? `Delete Group (${items.length} Paper${items.length === 1 ? "" : "s"})`
+      : `Delete ${items.length} Selected Papers`;
+
+    const preview = items.slice(0, 5).map((p) => `<li>${esc(p.paper_name)}</li>`).join("");
+    const more = items.length > 5 ? `<li class="txt-muted">…and ${items.length - 5} more</li>` : "";
+    const heading = groupLabel
+      ? `Permanently delete all <strong>${items.length}</strong> paper${items.length === 1 ? "" : "s"} in <strong>${esc(groupLabel)}</strong>?`
+      : `Permanently delete <strong>${items.length}</strong> selected question papers?`;
+    const warn = totalAttempts > 0
+      ? ` This will also delete <strong>${totalAttempts} associated attempt(s) / analytics</strong> and all extracted images.`
+      : ` All questions and extracted images will be removed. This cannot be undone.`;
+
+    $("deleteModalBody").innerHTML = `${heading}${warn}<ul class="delete-preview-list">${preview}${more}</ul>`;
+    setAlert("deleteAlert", null, "");
+    $("deleteConfirm").disabled = false;
+    $("deleteConfirm").textContent = totalAttempts > 0
+      ? `Delete ${items.length} Paper(s) & ${totalAttempts} Attempt(s)`
+      : `Delete ${items.length} Paper(s)`;
+    openModalEl("deleteModal");
+  }
+
+  function openBatchDeleteAttemptsModal(ids, groupLabel = null) {
+    if (!ids.length) return;
+    if (ids.length === 1 && !groupLabel) {
+      const a = state.attempts.find((x) => x.id === ids[0]);
+      if (a) {
+        openDeleteAttemptModal(a.id, a.paper_name);
+        return;
+      }
+    }
+    const items = ids.map((id) => state.attempts.find((a) => a.id === id)).filter(Boolean);
+    pendingDelete = { kind: "attempts_batch", ids: items.map((a) => a.id) };
+
+    $("deleteModalTitle").textContent = groupLabel
+      ? `Delete Group (${items.length} Attempt${items.length === 1 ? "" : "s"})`
+      : `Delete ${items.length} Selected Attempts`;
+
+    const preview = items.slice(0, 5).map((a) => `<li>Attempt #${a.id} — ${esc(a.paper_name)}</li>`).join("");
+    const more = items.length > 5 ? `<li class="txt-muted">…and ${items.length - 5} more</li>` : "";
+    const heading = groupLabel
+      ? `Permanently delete all <strong>${items.length}</strong> attempt${items.length === 1 ? "" : "s"} in <strong>${esc(groupLabel)}</strong> and their analytics?`
+      : `Permanently delete <strong>${items.length}</strong> selected attempts and all their recorded telemetry and analytics?`;
+
+    $("deleteModalBody").innerHTML = `${heading}<ul class="delete-preview-list">${preview}${more}</ul>`;
+    setAlert("deleteAlert", null, "");
+    $("deleteConfirm").disabled = false;
+    $("deleteConfirm").textContent = `Delete ${items.length} Attempt(s)`;
+    openModalEl("deleteModal");
+  }
+
+  function triggerBatchDelete(kind) {
+    const ids = Array.from(selectedIds[kind]);
+    if (!ids.length) return;
+    if (kind === "papers") openBatchDeletePapersModal(ids);
+    else openBatchDeleteAttemptsModal(ids);
+  }
+
   function switchTab(tab, focusTab = false) {
     activeTab = tab;
     window.location.hash = tab;
+    closeContextMenu();
     document.querySelectorAll(".dash-tab").forEach((b) => {
       const isSelected = b.dataset.tab === tab;
       b.classList.toggle("active", isSelected);
@@ -623,16 +1207,19 @@
     });
     $("panelPapers").hidden = tab !== "papers";
     $("panelAnalytics").hidden = tab !== "analytics";
+    updateBatchBar();
   }
 
   async function loadDashboard() {
     const res = await fetch("/api/dashboard");
     if (!res.ok) return;
     state = await res.json();
+    pruneSelections();
     renderKPIs(state.overall);
     renderSubjects(state.subject_summary);
     renderPapers();
     renderAnalytics();
+    updateBatchBar();
   }
 
   function bindEvents() {
@@ -813,26 +1400,65 @@
       setAlert("ingestAlert", alertType, `Batch finished: ${parts.join(", ")}.`);
     });
 
-    // Delete modal
+    // Delete modal (single & batch)
     const closeDel = () => closeModalEl("deleteModal");
     $("deleteClose").addEventListener("click", closeDel);
     $("deleteCancel").addEventListener("click", closeDel);
     $("deleteConfirm").addEventListener("click", async () => {
       if (!pendingDelete) return;
       $("deleteConfirm").disabled = true;
-      const url = pendingDelete.kind === "paper"
-        ? `/api/papers/${pendingDelete.id}${pendingDelete.cascade ? "?cascade=true" : ""}`
-        : `/api/attempts/${pendingDelete.id}`;
-      const res = await fetch(url, { method: "DELETE" });
+      let res;
+      if (pendingDelete.kind === "papers_batch") {
+        res = await fetch("/api/papers/batch-delete", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ paper_ids: pendingDelete.ids, cascade: pendingDelete.cascade })
+        });
+      } else if (pendingDelete.kind === "attempts_batch") {
+        res = await fetch("/api/attempts/batch-delete", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ attempt_ids: pendingDelete.ids })
+        });
+      } else {
+        const url = pendingDelete.kind === "paper"
+          ? `/api/papers/${pendingDelete.id}${pendingDelete.cascade ? "?cascade=true" : ""}`
+          : `/api/attempts/${pendingDelete.id}`;
+        res = await fetch(url, { method: "DELETE" });
+      }
       if (!res.ok) {
         const err = await res.json().catch(() => ({}));
         setAlert("deleteAlert", "error", err.message || "Delete failed.");
         $("deleteConfirm").disabled = false;
         return;
       }
+      if (pendingDelete.kind === "papers_batch") {
+        pendingDelete.ids.forEach((id) => selectedIds.papers.delete(id));
+      } else if (pendingDelete.kind === "attempts_batch") {
+        pendingDelete.ids.forEach((id) => selectedIds.analytics.delete(id));
+      } else if (pendingDelete.kind === "paper") {
+        selectedIds.papers.delete(pendingDelete.id);
+      } else if (pendingDelete.kind === "attempt") {
+        selectedIds.analytics.delete(pendingDelete.id);
+      }
       closeDel();
       await loadDashboard();
     });
+
+    // Batch selection bar actions
+    $("batchSelectAll").addEventListener("click", () => selectAllVisible(activeTab));
+    $("batchClear").addEventListener("click", () => clearSelection(activeTab));
+    $("batchDeleteBtn").addEventListener("click", () => triggerBatchDelete(activeTab));
+
+    // Drag-select & right-click context menu on both tab containers
+    setupContainerInteractions($("paperGroupsContainer"), "papers");
+    setupContainerInteractions($("analyticsGroupsContainer"), "analytics");
+
+    // Dismiss context menu on outside click or scroll
+    document.addEventListener("click", (e) => {
+      if (contextMenuOpen && !e.target.closest("#contextMenu")) closeContextMenu();
+    });
+    window.addEventListener("resize", closeContextMenu);
 
     // NTA Instructions modal
     const closeInst = () => closeModalEl("instModal");
@@ -857,13 +1483,91 @@
       window.location.href = `/attempts/${data.attempt_id}`;
     });
 
-    // Close modals on Escape key & hide tooltip on scroll
-    window.addEventListener("scroll", hideDashTip, { passive: true });
+    // Admin warning modal (shown once per browser session)
+    const ADMIN_WARN_KEY = "kaltblut_admin_warned";
+    const closeAdmin = () => closeModalEl("adminModal");
+    $("btnOpenAdmin").addEventListener("click", (e) => {
+      if (e.ctrlKey || e.metaKey || e.shiftKey || e.button !== 0) return;
+      try {
+        if (sessionStorage.getItem(ADMIN_WARN_KEY) === "1") return;
+      } catch (_) {}
+      e.preventDefault();
+      openModalEl("adminModal");
+      $("adminProceed").focus();
+    });
+    $("adminProceed").addEventListener("click", () => {
+      try {
+        sessionStorage.setItem(ADMIN_WARN_KEY, "1");
+      } catch (_) {}
+    });
+    $("adminClose").addEventListener("click", closeAdmin);
+    $("adminCancel").addEventListener("click", closeAdmin);
+
+    // Hide tooltip / context menu on scroll & global keyboard shortcuts
+    window.addEventListener("scroll", () => {
+      hideDashTip();
+      if (contextMenuOpen) closeContextMenu();
+    }, { passive: true });
+
+    const anyModalOpen = () =>
+      $("ingestModal").classList.contains("open") ||
+      $("deleteModal").classList.contains("open") ||
+      $("adminModal").classList.contains("open") ||
+      $("instModal").classList.contains("open");
+
     document.addEventListener("keydown", (e) => {
-      if (e.key !== "Escape") return;
-      if ($("ingestModal").classList.contains("open")) closeIngest();
-      else if ($("deleteModal").classList.contains("open")) closeDel();
-      else if ($("instModal").classList.contains("open")) closeInst();
+      const target = e.target;
+      const inEditable = target && (
+        target.tagName === "INPUT" ||
+        target.tagName === "TEXTAREA" ||
+        target.tagName === "SELECT" ||
+        target.isContentEditable
+      );
+
+      if (e.key === "Escape") {
+        if (target && (target.id === "paperSearch" || target.id === "attemptSearch")) {
+          if (target.value) {
+            target.value = "";
+            if (target.id === "paperSearch") renderPapers();
+            else renderAnalytics();
+          }
+          target.blur();
+          return;
+        }
+        if (contextMenuOpen) { closeContextMenu(); return; }
+        if ($("ingestModal").classList.contains("open")) { closeIngest(); return; }
+        if ($("deleteModal").classList.contains("open")) { closeDel(); return; }
+        if ($("adminModal").classList.contains("open")) { closeAdmin(); return; }
+        if ($("instModal").classList.contains("open")) { closeInst(); return; }
+        if (selectedIds[activeTab].size > 0) { clearSelection(activeTab); return; }
+        return;
+      }
+
+      if (inEditable || anyModalOpen()) return;
+
+      if (e.key === "/" && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        e.preventDefault();
+        const searchEl = activeTab === "papers" ? $("paperSearch") : $("attemptSearch");
+        if (searchEl) {
+          searchEl.focus();
+          searchEl.select();
+        }
+        return;
+      }
+
+      if ((e.key === "Delete" || e.key === "Backspace") && selectedIds[activeTab].size > 0) {
+        e.preventDefault();
+        closeContextMenu();
+        triggerBatchDelete(activeTab);
+        return;
+      }
+
+      if ((e.key === "a" || e.key === "A") && (e.ctrlKey || e.metaKey) && !e.altKey) {
+        if (visibleIds[activeTab].length > 0) {
+          e.preventDefault();
+          selectAllVisible(activeTab);
+        }
+      }
     });
   }
 

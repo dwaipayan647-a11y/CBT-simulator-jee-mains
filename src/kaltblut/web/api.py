@@ -137,6 +137,92 @@ def remove_attempt(attempt_id: int):
     return jsonify(deleted=True, attempt_id=attempt_id)
 
 
+def _parse_int_id_list(body: dict, field: str) -> list[int]:
+    raw = body.get(field)
+    if not isinstance(raw, list) or not raw:
+        raise svc.AttemptError(f"{field} must be a non-empty list of integers", 400, "invalid_ids")
+    ids: list[int] = []
+    seen: set[int] = set()
+    for item in raw:
+        if not isinstance(item, int) or isinstance(item, bool):
+            raise svc.AttemptError(f"{field} must contain only integers", 400, "invalid_ids")
+        if item not in seen:
+            seen.add(item)
+            ids.append(item)
+    return ids
+
+
+@api_bp.post("/papers/batch-delete")
+def batch_remove_papers():
+    body = _json_body()
+    paper_ids = _parse_int_id_list(body, "paper_ids")
+    cascade = bool(body.get("cascade", False))
+    db = _db()
+
+    existing_rows: list[dict] = []
+    for pid in paper_ids:
+        row = repo.get_paper(db, pid)
+        if row is not None:
+            existing_rows.append(row)
+
+    if not existing_rows:
+        raise svc.AttemptError("no matching papers found", 404, "not_found")
+
+    if not cascade:
+        blocking = []
+        total_attempts = 0
+        for row in existing_rows:
+            cnt = repo.count_paper_attempts(db, row["id"])
+            if cnt > 0:
+                blocking.append({"paper_id": row["id"], "attempt_count": cnt})
+                total_attempts += cnt
+        if blocking:
+            return jsonify(
+                error="papers_have_attempts",
+                attempt_count=total_attempts,
+                papers_with_attempts=blocking,
+                message=f"{len(blocking)} selected paper(s) have {total_attempts} attempt(s). Confirm cascade deletion to delete papers and analytics.",
+            ), 409
+
+    deleted_ids: list[int] = []
+    deleted_attempts = 0
+    removable_media: list[str] = []
+    raw_candidates: list[str] = []
+    for row in existing_rows:
+        raw_candidates.extend([row.get("source_pdf", ""), row.get("key_pdf", "")])
+        deleted, att_cnt, media_paths = repo.delete_paper(db, row["id"], cascade=cascade)
+        if deleted:
+            deleted_ids.append(row["id"])
+            deleted_attempts += att_cnt
+            removable_media.extend(media_paths)
+
+    removed_files = cleanup_media_files(current_app.config["MEDIA_ROOT"], removable_media)
+    removed_raw = cleanup_unreferenced_raw_files(db, current_app.config["RAW_ROOT"], candidates=raw_candidates)
+    return jsonify(
+        deleted=True,
+        deleted_count=len(deleted_ids),
+        deleted_ids=deleted_ids,
+        deleted_attempts=deleted_attempts,
+        removed_media_files=removed_files,
+        removed_raw_files=removed_raw,
+    )
+
+
+@api_bp.post("/attempts/batch-delete")
+def batch_remove_attempts():
+    body = _json_body()
+    attempt_ids = _parse_int_id_list(body, "attempt_ids")
+    db = _db()
+    deleted_ids = [aid for aid in attempt_ids if repo.delete_attempt(db, aid)]
+    if not deleted_ids:
+        raise svc.AttemptError("no matching attempts found", 404, "not_found")
+    return jsonify(
+        deleted=True,
+        deleted_count=len(deleted_ids),
+        deleted_ids=deleted_ids,
+    )
+
+
 @api_bp.post("/attempts")
 def create_attempt():
     pid = _json_body().get("paper_id")
