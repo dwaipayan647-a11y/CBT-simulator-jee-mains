@@ -106,6 +106,8 @@ Accessible from the warning-styled **Admin** button in the dashboard header (sho
 uv run pytest -v
 ```
 
+For hardware, OS, kernel, and runtime details of the verified development environment, see [TEST_BENCH.md](TEST_BENCH.md).
+
 ---
 
 ## License
