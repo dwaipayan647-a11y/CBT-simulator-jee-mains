@@ -1,6 +1,6 @@
 # Test Bench & Environment
 
-This document records the hardware and software environment on which `kaltblut` has been developed and verified. Personal identifiers (hostname, username, local paths) are omitted.
+This document records the hardware and software environment on which `kaltblut` has been developed and verified. Personal and machine-specific identifiers (hostname, username, machine IDs, SKUs, local paths) are omitted.
 
 ## Hardware
 
@@ -15,7 +15,8 @@ This document records the hardware and software environment on which `kaltblut` 
 
 | Property | Value |
 | --- | --- |
-| **OS / Distribution** | Ubuntu 26.04.1 LTS (Resolute Raccoon) |
+| **Host OS** | Fedora Linux 45 (Bare Metal) |
+| **Container Environment** | Ubuntu 26.04.1 LTS (Toolbox container) |
 | **Kernel** | `Linux 7.3.10-300.fc45.x86_64` |
 | **Desktop / Session** | GNOME (Wayland) |
 
@@ -30,7 +31,8 @@ This document records the hardware and software environment on which `kaltblut` 
 | **SQLite** | `3.55.0` |
 | **pytest** | `9.2.0` |
 
-## Notes
-- The application is CPU-only and runs locally with no dedicated GPU required.
-- PDF region rendering via PyMuPDF and SQLite WAL-mode persistence run comfortably on modest laptop hardware (tested with 30+ ingested question papers).
-- Automated test suite (`uv run pytest -v`) passes on this bench (`42 passed`, with `4 skipped` when optional local sample PDFs are not present in `question-papers/`).
+## Platform & Testing Notes
+- **Untested Platforms:** This application has **not** been tested on **Windows** or **macOS**. While the Python, Flask, PyMuPDF, and SQLite stack is cross-platform in principle, behavior on Windows and macOS is unverified.
+- **CPU-only:** Runs locally with no dedicated GPU required.
+- **Performance:** PDF region rendering via PyMuPDF and SQLite WAL-mode persistence run comfortably on modest hardware (tested with 30+ ingested question papers).
+- **Test Suite:** `uv run pytest -v` passes on this bench (`42 passed`, with `4 skipped` when optional local sample PDFs are not present in `question-papers/`).

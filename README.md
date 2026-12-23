@@ -106,7 +106,7 @@ Accessible from the warning-styled **Admin** button in the dashboard header (sho
 uv run pytest -v
 ```
 
-For hardware, OS, kernel, and runtime details of the verified development environment, see [TEST_BENCH.md](TEST_BENCH.md).
+> **Platform Note:** Developed and tested on **Linux** (Fedora Linux 45 bare-metal host with an Ubuntu 26.04 LTS Toolbox container). It has **not** been tested on **Windows** or **macOS**. For full hardware, kernel, and runtime details, see [TEST_BENCH.md](TEST_BENCH.md).
 
 ---
 
@@ -119,4 +119,5 @@ The source code in this repository is licensed under the [MIT License](LICENSE).
 - This project is an independent, unofficial open-source practice tool and is not affiliated with, endorsed by, or sponsored by the [National Testing Agency (NTA)](https://nta.ac.in/), **ExamGOAL**, or **ExamSIDE**.
 - **No question papers, answer keys, or third-party PDFs are included or distributed in this repository.** Users are solely responsible for obtaining PDFs legitimately and complying with the applicable copyright notices and terms of use of any files they import locally for personal study.
 - **ExamGOAL** ([www.examgoal.com](https://www.examgoal.com/)) and **ExamSIDE** ([questions.examside.com](https://questions.examside.com/), including [JEE Main Past Years](https://questions.examside.com/past-years/year-wise/jee/jee-main#y-2026)) are the respective names/trademarks of their owners.
-- [*JEE Main*](https://jeemain.nta.nic.in/) and *NTA* are names/trademarks of the [National Testing Agency (NTA)](https://nta.ac.in/), an autonomous organization under the Ministry of Education, [Government of India](https://india.gov.in/). All other trademarks belong to their respective owners.
+- [*JEE Main*](https://jeemain.nta.nic.in/) and *NTA* are names/trademarks of the [National Testing Agency (NTA)](https://nta.ac.in/), an autonomous organization under the Ministry of Education, [Government of India](https://india.gov.in/).
+- **Operating System & Platform Trademarks:** *Windows* is a registered trademark of Microsoft Corporation; *macOS* is a trademark of Apple Inc.; *Linux* is the registered trademark of Linus Torvalds in the U.S. and other countries; *Fedora* is a trademark of Red Hat, Inc.; and *Ubuntu* is a registered trademark of Canonical Ltd. This project is an independent open-source effort and is not affiliated with, endorsed by, or sponsored by any of these organizations. All other trademarks belong to their respective owners.
