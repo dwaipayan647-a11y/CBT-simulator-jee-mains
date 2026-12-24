@@ -4,6 +4,8 @@
 
 A local **Python + Flask + SQLite** CBT simulator, question-bank manager, and post-test analytics workbench built for personal JEE (Main) exam practice.
 
+> **Paper Compatibility:** Built for **JEE Main 2025 papers onwards** (until NTA changes the exam format). Using **2024 and earlier papers** can cause issues such as incorrect marks calculation and other format-related discrepancies.
+
 ---
 
 ## Quick Start
@@ -90,7 +92,7 @@ Accessible from the warning-styled **Admin** button in the dashboard header (sho
 ---
 
 ### 5. PDF Ingestion & Storage Architecture
-- **Supported PDF Format:** Designed for single-language JEE Main (B.E./B.Tech.) question-paper PDFs with an embedded answer key (e.g., ExamGOAL / ExamSIDE PYQ PDF layout):
+- **Supported PDF Format:** Designed for **JEE Main 2025+ (B.E./B.Tech.)** single-language question-paper PDFs with an embedded answer key (e.g., ExamGOAL / ExamSIDE PYQ PDF layout); 2024 and earlier papers may cause issues (e.g., marks calculation):
   - Cover page containing exam year, date, and shift (`Morning` / `Evening`).
   - Questions headed with `Q<n>.` (`MCQ` or `Numerical`) and options `(A)`–`(D)`.
   - `Answer Key` section at the end (blank, `Bonus`, or `Dropped` entries are credited per the marking scheme).
